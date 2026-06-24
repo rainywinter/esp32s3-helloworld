@@ -143,7 +143,7 @@ const delay = (ms: number): Promise<void> => {
 };
 
 export const scanBluetoothDevices = async (
-	timeout: number = 8000,
+	timeout: number = 3000,
 ): Promise<ScanResult> => {
 	console.log('[蓝牙工具] 开始扫描蓝牙设备');
 

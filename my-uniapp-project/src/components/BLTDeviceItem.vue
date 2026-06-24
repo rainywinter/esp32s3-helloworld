@@ -1,5 +1,9 @@
 <template>
-	<view class="device-item" @click="handleClick">
+	<view
+		class="device-item"
+		@click="handleClick"
+		@longpress="(e: TouchEvent) => handleLongPress(e)"
+	>
 		<view class="device-icon">{{ icon }}</view>
 		<view class="device-info">
 			<text class="device-name">{{ device.name || '未知设备' }}</text>
@@ -29,10 +33,12 @@ const props = defineProps<{
 	isConnecting: boolean;
 	isExpanded: boolean;
 	index: number;
+	isInMyDevices: boolean; // 是否在我的设备分组中
 }>();
 
 const emit = defineEmits<{
 	click: [];
+	longpress: [position: { x: number; y: number }]; // 长按事件，传递位置信息
 }>();
 
 const icons = ['📱', '🔌', '🎧', '⌚', '🎮', '💻', '🎵', '📻'];
@@ -41,6 +47,15 @@ const icon = computed(() => icons[props.index % icons.length]);
 
 const handleClick = () => {
 	emit('click');
+};
+
+const handleLongPress = (e: TouchEvent) => {
+	if (props.isInMyDevices) {
+		const touch = e.touches?.[0] || e.changedTouches?.[0];
+		if (touch) {
+			emit('longpress', { x: touch.clientX, y: touch.clientY });
+		}
+	}
 };
 </script>
 

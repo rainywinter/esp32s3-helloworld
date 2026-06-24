@@ -1,11 +1,17 @@
 <template>
 	<view class="content">
+		<BubbleMenu
+			:visible="bubbleMenuVisible"
+			:position="bubbleMenuPosition"
+			@remove="handleBubbleMenuRemove"
+		/>
 		<scroll-view
 			class="scroll-container"
 			scroll-y
 			:refresher-enabled="true"
 			:refresher-triggered="scrollRefresh"
 			@refresherrefresh="handleScrollRefresh"
+			@scroll="handleScroll"
 		>
 			<view class="page-content">
 				<view class="header-bar">
@@ -16,29 +22,73 @@
 					</view>
 				</view>
 				<view class="device-list" v-if="deviceList.length > 0">
+					<!-- 我的设备分组 -->
 					<view
-						v-for="(device, index) in deviceList"
-						:key="device.deviceId"
-						class="device-group"
+						v-if="groupedDevices.myDevices.length > 0"
+						class="device-section"
 					>
-						<BLTDeviceItem
-							:device="device"
-							:index="index"
-							:is-connected="connectedDevice === device.deviceId"
-							:is-connecting="connectingDevice === device.deviceId"
-							:is-expanded="expandedDeviceId === device.deviceId"
-							@click="handleDeviceClick(device)"
-						/>
+						<view class="section-title">我的设备</view>
+						<view
+							v-for="(device, index) in groupedDevices.myDevices"
+							:key="device.deviceId"
+							class="device-group"
+						>
+							<BLTDeviceItem
+								:device="device"
+								:index="index"
+								:is-connected="connectedDevice === device.deviceId"
+								:is-connecting="connectingDevice === device.deviceId"
+								:is-expanded="expandedDeviceId === device.deviceId"
+								:is-in-my-devices="true"
+								@click="handleDeviceClick(device)"
+								@longpress="
+									(position) => handleDeviceLongPress(device, position)
+								"
+							/>
 
-						<BLTCommandPanel
-							v-if="
-								connectedDevice === device.deviceId &&
-								expandedDeviceId === device.deviceId
-							"
-							:responses="responseList"
-							@disconnect="handleDisconnect(device.deviceId)"
-							@send="handleSendCommand"
-						/>
+							<BLTCommandPanel
+								v-if="
+									connectedDevice === device.deviceId &&
+									expandedDeviceId === device.deviceId
+								"
+								:responses="responseList"
+								@disconnect="handleDisconnect(device.deviceId)"
+								@send="handleSendCommand"
+							/>
+						</view>
+					</view>
+
+					<!-- 可用设备分组 -->
+					<view
+						v-if="groupedDevices.availableDevices.length > 0"
+						class="device-section"
+					>
+						<view class="section-title">可用设备</view>
+						<view
+							v-for="(device, index) in groupedDevices.availableDevices"
+							:key="device.deviceId"
+							class="device-group"
+						>
+							<BLTDeviceItem
+								:device="device"
+								:index="index"
+								:is-connected="connectedDevice === device.deviceId"
+								:is-connecting="connectingDevice === device.deviceId"
+								:is-expanded="expandedDeviceId === device.deviceId"
+								:is-in-my-devices="false"
+								@click="handleDeviceClick(device)"
+							/>
+
+							<BLTCommandPanel
+								v-if="
+									connectedDevice === device.deviceId &&
+									expandedDeviceId === device.deviceId
+								"
+								:responses="responseList"
+								@disconnect="handleDisconnect(device.deviceId)"
+								@send="handleSendCommand"
+							/>
+						</view>
 					</view>
 				</view>
 				<view class="empty-state" v-else>
@@ -54,9 +104,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import BLTDeviceItem from '@/components/BLTDeviceItem.vue';
 import BLTCommandPanel from '@/components/BLTCommandPanel.vue';
+import BubbleMenu from '@/components/BubbleMenu.vue';
 import {
 	scanBluetoothDevices,
 	connectDevice,
@@ -72,12 +123,54 @@ const deviceList = ref<BluetoothDevice[]>([]);
 const connectingDevice = ref<string>('');
 const connectedDevice = ref<string>('');
 const scrollRefresh = ref(false); // 下拉刷新状态
+const bubbleMenuVisible = ref(false);
+const bubbleMenuPosition = ref({ x: 0, y: 0 });
+const deviceToRemove = ref<BluetoothDevice | null>(null);
 const btnRefresh = ref(false); // 按钮刷新状态
 const responseList = ref<{ time: string; content: string }[]>([]);
 const expandedDeviceId = ref<string>('');
 
 const CONNECTED_DEVICE_KEY = 'bluetooth_connected_device';
 const RESPONSES_KEY = 'bluetooth_responses';
+const CONNECTED_HISTORY_KEY = 'bluetooth_connected_history'; // 连接历史
+
+// 获取已连接过的设备列表
+const getConnectedHistory = (): string[] => {
+	try {
+		const history = uni.getStorageSync(CONNECTED_HISTORY_KEY);
+		return history && Array.isArray(history) ? history : [];
+	} catch {
+		return [];
+	}
+};
+
+// 添加到连接历史
+const addToConnectedHistory = (deviceId: string) => {
+	const history = getConnectedHistory();
+	if (!history.includes(deviceId)) {
+		history.push(deviceId);
+		uni.setStorageSync(CONNECTED_HISTORY_KEY, history);
+	}
+};
+
+// 从连接历史中移除设备
+const removeFromConnectedHistory = (deviceId: string) => {
+	const history = getConnectedHistory();
+	const filtered = history.filter((id) => id !== deviceId);
+	uni.setStorageSync(CONNECTED_HISTORY_KEY, filtered);
+};
+
+// 分组设备
+const groupedDevices = computed(() => {
+	const history = getConnectedHistory();
+	const myDevices = deviceList.value.filter(
+		(device) => history.includes(device.deviceId) || device.isConnected,
+	);
+	const availableDevices = deviceList.value.filter(
+		(device) => !history.includes(device.deviceId) && !device.isConnected,
+	);
+	return { myDevices, availableDevices };
+});
 
 const handleDataReceived = (data: string) => {
 	const now = new Date();
@@ -165,6 +258,98 @@ const handleDeviceClick = (device: BluetoothDevice) => {
 	handleConnect(device.deviceId);
 };
 
+const handleDeviceLongPress = (
+	device: BluetoothDevice,
+	position: { x: number; y: number },
+) => {
+	const sysInfo = uni.getSystemInfoSync();
+	const screenWidth = sysInfo.windowWidth;
+	const screenHeight = sysInfo.windowHeight;
+
+	// 菜单尺寸
+	const menuWidth = 80; // px
+	const menuHeight = 60; // px
+	const arrowHeight = 10; // px
+
+	// 计算菜单位置：在长按位置稍偏上（向上偏移20px）
+	let menuX = position.x - menuWidth / 2;
+	let menuY = position.y - menuHeight - arrowHeight - 20;
+
+	// 屏幕边缘适配
+	// 左边边界
+	if (menuX < 10) {
+		menuX = 10;
+	}
+	// 右边边界
+	if (menuX + menuWidth > screenWidth - 10) {
+		menuX = screenWidth - menuWidth - 10;
+	}
+	// 顶部边界（确保菜单不会超出屏幕顶部）
+	if (menuY < 50) {
+		menuY = 50;
+	}
+	// 底部边界（确保菜单不会超出屏幕底部）
+	if (menuY + menuHeight > screenHeight - 50) {
+		// 如果底部空间不够，菜单显示在长按位置下方
+		menuY = position.y + 20;
+	}
+
+	bubbleMenuPosition.value = {
+		x: menuX,
+		y: menuY,
+	};
+
+	deviceToRemove.value = device;
+	bubbleMenuVisible.value = true;
+};
+
+const handleBubbleMenuClose = () => {
+	bubbleMenuVisible.value = false;
+	deviceToRemove.value = null;
+};
+
+const handleScroll = () => {
+	// 滑动时关闭气泡菜单
+	if (bubbleMenuVisible.value) {
+		handleBubbleMenuClose();
+	}
+};
+
+const handleBubbleMenuRemove = async () => {
+	if (deviceToRemove.value) {
+		const deviceId = deviceToRemove.value.deviceId;
+
+		// 如果当前处于连接状态，先断开连接
+		if (connectedDevice.value === deviceId) {
+			try {
+				await disconnectDevice(deviceId);
+				connectedDevice.value = '';
+				expandedDeviceId.value = '';
+				clearConnectionState();
+			} catch (err) {
+				console.error('[移除设备] 断开连接失败:', err);
+			}
+		}
+
+		// 从连接历史中移除
+		removeFromConnectedHistory(deviceId);
+
+		// 更新设备列表中的连接状态
+		const deviceIndex = deviceList.value.findIndex(
+			(d) => d.deviceId === deviceId,
+		);
+		if (deviceIndex !== -1) {
+			deviceList.value[deviceIndex].isConnected = false;
+			deviceList.value = [...deviceList.value];
+		}
+
+		uni.showToast({ title: '已移除', icon: 'success' });
+	}
+	// 关闭菜单
+	bubbleMenuVisible.value = false;
+	deviceToRemove.value = null;
+};
+
 const saveConnectionState = (deviceId: string) => {
 	console.log('[蓝牙页面] 保存连接状态:', deviceId);
 	uni.setStorageSync(CONNECTED_DEVICE_KEY, deviceId);
@@ -206,6 +391,19 @@ const handleConnect = async (deviceId: string) => {
 
 			// 保存连接状态
 			saveConnectionState(deviceId);
+
+			// 添加到连接历史
+			addToConnectedHistory(deviceId);
+
+			// 更新设备列表中的连接状态，触发分组更新
+			const deviceIndex = deviceList.value.findIndex(
+				(d) => d.deviceId === deviceId,
+			);
+			if (deviceIndex !== -1) {
+				deviceList.value[deviceIndex].isConnected = true;
+				// 触发数组更新
+				deviceList.value = [...deviceList.value];
+			}
 		} catch (err) {
 			console.error('[蓝牙页面] 初始化失败:', err);
 			await disconnectDevice(deviceId);
@@ -420,7 +618,21 @@ onUnmounted(() => {
 .device-list {
 	display: flex;
 	flex-direction: column;
-	gap: 20rpx;
+	gap: 30rpx;
+}
+
+.device-section {
+	display: flex;
+	flex-direction: column;
+	gap: 15rpx;
+}
+
+.section-title {
+	font-size: 28rpx;
+	font-weight: 600;
+	color: #666;
+	padding-left: 10rpx;
+	margin-bottom: 5rpx;
 }
 
 .device-group {
