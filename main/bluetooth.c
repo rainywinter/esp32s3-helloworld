@@ -8,6 +8,7 @@
 #include "esp_gap_ble_api.h"
 #include "esp_bt_main.h"
 #include "esp_gatts_api.h"
+#include "cJSON.h"
 #include "bluetooth.h"
 
 static const char *TAG = "BLUETOOTH";
@@ -50,6 +51,122 @@ static esp_err_t bluetooth_send_data(esp_gatt_if_t gatts_if, uint16_t conn_id, c
         ESP_LOGI(TAG, "发送数据成功，长度: %d", length);
     }
     return ret;
+}
+
+// 处理蓝牙消息（解析JSON并响应）
+static void bluetooth_handle_message(esp_gatt_if_t gatts_if, uint16_t conn_id, 
+                                     uint32_t trans_id, bool need_rsp,
+                                     const uint8_t *data, uint16_t length)
+{
+    ESP_LOGI(TAG, "[蓝牙消息处理] 开始处理消息, 长度: %d", length);
+    
+    // 如果需要响应，先发送写响应确认
+    if (need_rsp) {
+        esp_err_t rsp_ret = esp_ble_gatts_send_response(gatts_if, conn_id, 
+                                                       trans_id, ESP_GATT_OK, NULL);
+        if (rsp_ret != ESP_OK) {
+            ESP_LOGE(TAG, "发送写响应失败: %s", esp_err_to_name(rsp_ret));
+        } else {
+            ESP_LOGI(TAG, "写响应发送成功");
+        }
+    }
+    
+    if (length == 0 || data == NULL) {
+        ESP_LOGE(TAG, "[蓝牙消息处理] 无效的消息数据: length=%d, data=%p", length, data);
+        return;
+    }
+    
+    // 转换为字符串
+    char data_str[256];
+    memset(data_str, 0, sizeof(data_str));
+    strncpy(data_str, (char *)data, 
+            length < sizeof(data_str) - 1 ? length : sizeof(data_str) - 1);
+    
+    ESP_LOGI(TAG, "[蓝牙消息处理] 收到JSON消息: [%s]", data_str);
+    ESP_LOGI(TAG, "[蓝牙消息处理] 消息长度: %d", strlen(data_str));
+    
+    // 解析JSON
+    cJSON *root = cJSON_Parse(data_str);
+    if (root == NULL) {
+        ESP_LOGE(TAG, "JSON解析失败");
+        return;
+    }
+    
+    // 获取seq字段
+    cJSON *seq_item = cJSON_GetObjectItem(root, "seq");
+    cJSON *id_item = cJSON_GetObjectItem(root, "id");
+    cJSON *msg_item = cJSON_GetObjectItem(root, "msg");
+    
+    if (seq_item == NULL || !cJSON_IsNumber(seq_item)) {
+        ESP_LOGE(TAG, "缺少或无效的seq字段");
+        cJSON_Delete(root);
+        return;
+    }
+    
+    long long seq = seq_item->valuedouble;
+    
+    // 创建响应JSON
+    cJSON *response = cJSON_CreateObject();
+    cJSON_AddNumberToObject(response, "ack", seq);
+    
+    if (id_item != NULL && cJSON_IsNumber(id_item)) {
+        int msg_id = (int)id_item->valuedouble;
+        ESP_LOGI(TAG, "消息ID: %d", msg_id);
+        
+        // 根据消息ID处理不同类型的消息
+        switch (msg_id) {
+            case 1: // 普通消息类型
+                if (msg_item != NULL) {
+                    // 获取当前时间作为响应
+                    char time_str[64];
+                    struct timeval tv;
+                    struct tm tm_info;
+                    
+                    gettimeofday(&tv, NULL);
+                    localtime_r(&tv.tv_sec, &tm_info);
+                    
+                    snprintf(time_str, sizeof(time_str), "%04d-%02d-%02d %02d:%02d:%02d",
+                             tm_info.tm_year + 1900,
+                             tm_info.tm_mon + 1,
+                             tm_info.tm_mday,
+                             tm_info.tm_hour,
+                             tm_info.tm_min,
+                             tm_info.tm_sec);
+                    
+                    cJSON_AddStringToObject(response, "msg", time_str);
+                    ESP_LOGI(TAG, "生成响应消息: %s", time_str);
+                } else {
+                    cJSON_AddStringToObject(response, "err", "缺少msg字段");
+                    ESP_LOGE(TAG, "缺少msg字段");
+                }
+                break;
+            default:
+                cJSON_AddStringToObject(response, "err", "未知消息类型");
+                ESP_LOGE(TAG, "未知消息类型: %d", msg_id);
+                break;
+        }
+    } else {
+        cJSON_AddStringToObject(response, "err", "缺少或无效的id字段");
+        ESP_LOGE(TAG, "缺少或无效的id字段");
+    }
+    
+    // 转换为字符串并发送
+    char *response_str = cJSON_Print(response);
+    if (response_str != NULL) {
+        ESP_LOGI(TAG, "发送响应: %s", response_str);
+        bluetooth_send_data(gatts_if, conn_id, 
+                           (uint8_t *)response_str, strlen(response_str));
+        free(response_str);
+    }
+    
+    // 释放内存
+    cJSON_Delete(root);
+    cJSON_Delete(response);
+    
+    // 调用指令回调函数
+    if (command_callback != NULL) {
+        command_callback(data, length);
+    }
 }
 
 // 创建GATT服务和特征
@@ -108,6 +225,11 @@ static void esp_gatts_cb(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp
                 ESP_LOGE(TAG, "重新启动广播失败: %s", esp_err_to_name(ret));
             }
             break;
+        case ESP_GATTS_MTU_EVT:
+            ESP_LOGI(TAG, "========== MTU更新 ==========");
+            ESP_LOGI(TAG, "新MTU值: %d 字节", param->mtu.mtu);
+            ESP_LOGI(TAG, "===================================");
+            break;
         case ESP_GATTS_REG_EVT:
             ESP_LOGI(TAG, "GATT Server 注册成功");
             // 注册成功后创建GATT服务
@@ -132,8 +254,8 @@ static void esp_gatts_cb(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp
             }
             break;
         case ESP_GATTS_ADD_CHAR_EVT:
-            ESP_LOGI(TAG, "GATT特征添加完成");
             char_handle = param->add_char.attr_handle;
+            ESP_LOGI(TAG, "GATT特征添加完成 (句柄: %d)", char_handle);
             
             // 添加客户端特征配置描述符（用于通知功能）- UUID 0x2902
             esp_bt_uuid_t desc_uuid;
@@ -158,48 +280,51 @@ static void esp_gatts_cb(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp
         case ESP_GATTS_WRITE_EVT:
             ESP_LOGI(TAG, "========== 收到蓝牙指令 ==========");
             ESP_LOGI(TAG, "数据长度: %d", param->write.len);
-            ESP_LOGI(TAG, "数据内容: ");
-            for (int i = 0; i < param->write.len; i++) {
-                printf("%02x ", param->write.value[i]);
-            }
-            printf("\n");
             ESP_LOGI(TAG, "需要响应: %d", param->write.need_rsp);
-            ESP_LOGI(TAG, "===================================");
+            ESP_LOGI(TAG, "属性句柄: %d", param->write.handle);
+            ESP_LOGI(TAG, "特征句柄: %d", char_handle);
             
-            // 如果需要响应，发送写响应确认
-            if (param->write.need_rsp) {
-                esp_err_t rsp_ret = esp_ble_gatts_send_response(gatts_if, param->write.conn_id, 
+            // 判断是写入特征值还是描述符
+            if (param->write.handle == char_handle) {
+                ESP_LOGI(TAG, ">>> 这是写入特征值（数据）<<<");
+                ESP_LOGI(TAG, "数据内容(十六进制): ");
+                char hex_str[512] = {0};
+                for (int i = 0; i < param->write.len && i < 255; i++) {
+                    sprintf(hex_str + strlen(hex_str), "%02x ", param->write.value[i]);
+                }
+                ESP_LOGI(TAG, "%s", hex_str);
+                // 打印内容（支持UTF-8中文）
+                if (param->write.len > 0) {
+                    char content_str[512];
+                    memset(content_str, 0, sizeof(content_str));
+                    // 直接复制数据（UTF-8编码）
+                    strncpy(content_str, (char *)param->write.value, 
+                            param->write.len < sizeof(content_str) - 1 ? param->write.len : sizeof(content_str) - 1);
+                    ESP_LOGI(TAG, "数据内容(UTF-8): [%s]", content_str);
+                }
+                
+                // 处理蓝牙消息（解析JSON并响应）
+                bluetooth_handle_message(gatts_if, param->write.conn_id, 
+                                        param->write.trans_id, param->write.need_rsp,
+                                        param->write.value, param->write.len);
+            } else {
+                ESP_LOGI(TAG, ">>> 这是写入描述符（非数据）<<<");
+                // 描述符写入，通常是配置通知，不需要处理JSON
+                if (param->write.len >= 2) {
+                    ESP_LOGI(TAG, "描述符值: %02x %02x", param->write.value[0], param->write.value[1]);
+                    if (param->write.value[0] == 0x01 && param->write.value[1] == 0x00) {
+                        ESP_LOGI(TAG, "通知已启用");
+                    } else if (param->write.value[0] == 0x00 && param->write.value[1] == 0x00) {
+                        ESP_LOGI(TAG, "通知已禁用");
+                    }
+                }
+                // 描述符写入也需要响应
+                if (param->write.need_rsp) {
+                    esp_ble_gatts_send_response(gatts_if, param->write.conn_id, 
                                                param->write.trans_id, ESP_GATT_OK, NULL);
-                if (rsp_ret != ESP_OK) {
-                    ESP_LOGE(TAG, "发送写响应失败: %s", esp_err_to_name(rsp_ret));
-                } else {
-                    ESP_LOGI(TAG, "写响应发送成功");
                 }
             }
-            
-            // 调用指令回调函数
-            if (command_callback != NULL && param->write.len > 0) {
-                command_callback(param->write.value, param->write.len);
-            }
-            
-            // 回复当前时间给客户端
-            char time_str[64];
-            struct timeval tv;
-            struct tm tm_info;
-            
-            gettimeofday(&tv, NULL);
-            localtime_r(&tv.tv_sec, &tm_info);
-            
-            snprintf(time_str, sizeof(time_str), "%04d-%02d-%02d %02d:%02d:%02d",
-                     tm_info.tm_year + 1900,
-                     tm_info.tm_mon + 1,
-                     tm_info.tm_mday,
-                     tm_info.tm_hour,
-                     tm_info.tm_min,
-                     tm_info.tm_sec);
-            
-            ESP_LOGI(TAG, "回复时间: %s", time_str);
-            bluetooth_send_data(gatts_if, param->write.conn_id, (uint8_t *)time_str, strlen(time_str));
+            ESP_LOGI(TAG, "===================================");
             break;
         case ESP_GATTS_START_EVT:
             ESP_LOGI(TAG, "GATT服务启动完成");
