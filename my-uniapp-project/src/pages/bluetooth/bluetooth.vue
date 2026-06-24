@@ -117,6 +117,10 @@ import {
 	discoverServicesAndCharacteristics,
 	getConnectedDeviceId,
 	BluetoothDevice,
+	createRequestMessage,
+	parseResponseMessage,
+	RequestMessage,
+	ResponseMessage,
 } from '@/utils/bluetooth';
 
 const deviceList = ref<BluetoothDevice[]>([]);
@@ -175,9 +179,25 @@ const groupedDevices = computed(() => {
 const handleDataReceived = (data: string) => {
 	const now = new Date();
 	const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
+
+	// 尝试解析JSON响应
+	const response = parseResponseMessage(data);
+	let displayContent = data;
+
+	if (response) {
+		// 成功解析为JSON响应
+		if (response.err) {
+			displayContent = `❌ 错误: ${response.err}`;
+		} else if (response.msg) {
+			displayContent = `✅ ${response.msg}`;
+		} else {
+			displayContent = `📤 ACK: ${response.ack}`;
+		}
+	}
+
 	responseList.value.push({
 		time: timeStr,
-		content: data,
+		content: displayContent,
 	});
 	console.log('[蓝牙页面] 收到数据:', data);
 };
@@ -437,18 +457,39 @@ const handleDisconnect = async (deviceId: string) => {
 };
 
 const handleSendCommand = async (command: string) => {
+	console.log('[蓝牙页面] handleSendCommand 开始 ===================');
+	console.log('[蓝牙页面] 连接的设备ID:', connectedDevice.value);
+	console.log('[蓝牙页面] 输入的命令:', command);
+
 	if (!connectedDevice.value) {
+		console.log('[蓝牙页面] 错误: 未连接设备');
 		uni.showToast({ title: '请先连接设备', icon: 'none' });
 		return;
 	}
 
-	const result = await sendCommand(connectedDevice.value, command);
+	if (!command.trim()) {
+		console.log('[蓝牙页面] 错误: 命令为空');
+		uni.showToast({ title: '请输入消息内容', icon: 'none' });
+		return;
+	}
+
+	// 生成JSON格式的请求消息
+	// id=1 表示普通消息类型
+	const jsonMessage = createRequestMessage(1, command.trim());
+	console.log('[蓝牙页面] 生成的JSON消息:', jsonMessage);
+	console.log('[蓝牙页面] JSON消息长度:', jsonMessage.length);
+
+	console.log('[蓝牙页面] 准备调用 sendCommand...');
+	const result = await sendCommand(connectedDevice.value, jsonMessage);
+
 	if (result.success) {
-		console.log('[蓝牙页面] 指令发送成功');
+		console.log('[蓝牙页面] 消息发送成功');
 	} else {
-		console.error('[蓝牙页面] 指令发送失败:', result.error);
+		console.error('[蓝牙页面] 消息发送失败:', result.error);
 		uni.showToast({ title: '发送失败', icon: 'none' });
 	}
+
+	console.log('[蓝牙页面] handleSendCommand 完成 ===================');
 };
 
 const restoreConnectionState = async () => {

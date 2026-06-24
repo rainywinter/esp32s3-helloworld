@@ -1,3 +1,5 @@
+import { stringToArrayBuffer, arrayBufferToString } from './utf8';
+
 export interface BluetoothDevice {
 	name: string;
 	deviceId: string;
@@ -14,6 +16,19 @@ export interface ScanResult {
 		errCode: number;
 		errMsg: string;
 	};
+}
+
+// JSON消息协议定义
+export interface RequestMessage {
+	seq: number; // 序号，值为当前时间戳
+	id: number; // 消息ID，区分不同的消息类型
+	msg: string | any[]; // 消息体，字符串或字节数组
+}
+
+export interface ResponseMessage {
+	ack: number; // 对应发送方的seq
+	err?: string; // 错误信息（可选）
+	msg?: string | any[]; // 响应消息体（可选）
 }
 
 const openBluetoothAdapter = (): Promise<void> => {
@@ -114,7 +129,16 @@ const getDevices = (): Promise<BluetoothDevice[]> => {
 	});
 };
 
-const getConnectedDevices = (): Promise<BluetoothDevice[]> => {
+const getConnectedDevices = async (): Promise<BluetoothDevice[]> => {
+	try {
+		// 确保蓝牙适配器已初始化
+		await openBluetoothAdapter();
+	} catch (err) {
+		// 如果初始化失败（比如蓝牙未开启），返回空数组
+		console.warn('[蓝牙工具] 蓝牙适配器初始化失败，无法获取已连接设备:', err);
+		return [];
+	}
+
 	return new Promise((resolve) => {
 		uni.getConnectedBluetoothDevices({
 			services: [],
@@ -235,6 +259,16 @@ export const connectDevice = async (
 			deviceId: deviceId,
 			success: () => {
 				console.log('[蓝牙工具] 连接成功:', deviceId);
+
+				// 设置MTU为最大支持值（512字节）
+				setBLEMTU(deviceId, 512)
+					.then(() => {
+						console.log('[蓝牙工具] MTU设置成功');
+					})
+					.catch((err) => {
+						console.warn('[蓝牙工具] MTU设置失败:', err);
+					});
+
 				resolve({ success: true });
 			},
 			fail: (err) => {
@@ -247,6 +281,27 @@ export const connectDevice = async (
 					});
 				}
 				resolve({ success: false, error: err });
+			},
+		});
+	});
+};
+
+// 设置蓝牙MTU
+const setBLEMTU = (deviceId: string, mtu: number): Promise<void> => {
+	console.log('[蓝牙工具] 设置MTU:', deviceId, mtu);
+
+	return new Promise((resolve) => {
+		uni.setBLEMTU({
+			deviceId: deviceId,
+			mtu: mtu,
+			success: () => {
+				console.log('[蓝牙工具] MTU设置成功:', mtu);
+				resolve();
+			},
+			fail: (err) => {
+				// 忽略MTU设置失败，因为蓝牙栈会自动进行MTU协商
+				console.warn('[蓝牙工具] MTU设置失败(蓝牙栈会自动协商):', err.errMsg);
+				resolve(); // 即使失败也继续，不影响后续操作
 			},
 		});
 	});
@@ -321,6 +376,29 @@ export const getBLECharacteristics = (
 // 将短UUID转换为完整UUID格式
 const formatUuid = (shortUuid: string): string => {
 	return `0000${shortUuid}-0000-1000-8000-00805f9b34fb`;
+};
+
+// 生成请求消息
+export const createRequestMessage = (
+	id: number,
+	msg: string | any[],
+): string => {
+	const request: RequestMessage = {
+		seq: Date.now(),
+		id,
+		msg,
+	};
+	return JSON.stringify(request);
+};
+
+// 解析响应消息
+export const parseResponseMessage = (data: string): ResponseMessage | null => {
+	try {
+		return JSON.parse(data) as ResponseMessage;
+	} catch {
+		console.error('[蓝牙工具] 解析响应消息失败:', data);
+		return null;
+	}
 };
 
 // 检查UUID是否匹配
@@ -406,7 +484,10 @@ export const sendCommand = async (
 	deviceId: string,
 	command: string,
 ): Promise<{ success: boolean; error?: any }> => {
-	console.log('[蓝牙工具] 发送指令:', deviceId, command);
+	console.log('[蓝牙工具] 发送指令开始 ===================');
+	console.log('[蓝牙工具] 设备ID:', deviceId);
+	console.log('[蓝牙工具] 原始指令:', command);
+	console.log('[蓝牙工具] 指令长度:', command.length);
 
 	try {
 		// 检查设备ID
@@ -432,12 +513,10 @@ export const sendCommand = async (
 		);
 
 		// 转换字符串为ArrayBuffer
-		const buffer = new ArrayBuffer(command.length);
-		const view = new Uint8Array(buffer);
-		for (let i = 0; i < command.length; i++) {
-			view[i] = command.charCodeAt(i);
-		}
+		const buffer = stringToArrayBuffer(command);
+		console.log('[蓝牙工具] 转换后的buffer长度:', buffer.byteLength);
 
+		console.log('[蓝牙工具] 准备调用 writeBLECharacteristicValue...');
 		await new Promise<void>((resolve, reject) => {
 			uni.writeBLECharacteristicValue({
 				deviceId: deviceId,
@@ -445,16 +524,17 @@ export const sendCommand = async (
 				characteristicId: discoveredCharacteristicUuid,
 				value: buffer,
 				success: () => {
-					console.log('[蓝牙工具] 发送成功');
+					console.log('[蓝牙工具] writeBLECharacteristicValue 成功');
 					resolve();
 				},
 				fail: (err: any) => {
-					console.error('[蓝牙工具] 发送失败:', err);
+					console.error('[蓝牙工具] writeBLECharacteristicValue 失败:', err);
 					reject(new Error(`发送失败: ${err.errMsg || '未知错误'}`));
 				},
 			});
 		});
 
+		console.log('[蓝牙工具] 发送指令完成 ===================');
 		return { success: true };
 	} catch (err: any) {
 		console.error('[蓝牙工具] 发送指令异常:', err);
@@ -520,16 +600,6 @@ uni.onBLECharacteristicValueChange((res) => {
 		}
 	}
 });
-
-// ArrayBuffer转字符串
-const arrayBufferToString = (buffer: ArrayBuffer): string => {
-	const uint8Array = new Uint8Array(buffer);
-	let str = '';
-	for (let i = 0; i < uint8Array.length; i++) {
-		str += String.fromCharCode(uint8Array[i]);
-	}
-	return str;
-};
 
 export const disableNotify = (deviceId: string): Promise<void> => {
 	console.log('[蓝牙工具] 关闭数据监听:', deviceId);
