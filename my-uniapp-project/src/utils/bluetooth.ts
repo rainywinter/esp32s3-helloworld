@@ -516,13 +516,18 @@ export const sendCommand = async (
 		const buffer = stringToArrayBuffer(command);
 		console.log('[蓝牙工具] 转换后的buffer长度:', buffer.byteLength);
 
+		// 将ArrayBuffer转换为Uint8Array，再转换为普通数组（UniApp期望的格式）
+		const uint8Array = new Uint8Array(buffer);
+		const valueArray = Array.from(uint8Array);
+		console.log('[蓝牙工具] 转换后的值数组:', valueArray);
+
 		console.log('[蓝牙工具] 准备调用 writeBLECharacteristicValue...');
 		await new Promise<void>((resolve, reject) => {
 			uni.writeBLECharacteristicValue({
 				deviceId: deviceId,
 				serviceId: discoveredServiceUuid,
 				characteristicId: discoveredCharacteristicUuid,
-				value: buffer,
+				value: valueArray,
 				success: () => {
 					console.log('[蓝牙工具] writeBLECharacteristicValue 成功');
 					resolve();
@@ -588,7 +593,8 @@ export const enableNotify = async (
 // 全局数据接收处理函数（只注册一次）
 uni.onBLECharacteristicValueChange((res) => {
 	console.log('[蓝牙工具] 收到数据:', res);
-	const data = arrayBufferToString(res.value);
+	// res.value 实际上是 ArrayBuffer，需要类型断言
+	const data = arrayBufferToString(res.value as unknown as ArrayBuffer);
 	console.log('[蓝牙工具] 解析后数据:', data);
 
 	// 调用当前回调
