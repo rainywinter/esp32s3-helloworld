@@ -30,7 +30,7 @@
 				v-model="inputValue"
 				:placeholder="currentPlaceholder"
 				@confirm="handleSend"
-				:disabled="selectedTemplate === 2"
+				:disabled="selectedTemplate === 3"
 			/>
 			<button class="send-btn" @click="handleSend">发送</button>
 		</view>
@@ -89,7 +89,7 @@ const commandTemplates: CommandTemplate[] = [
 		placeholder: '输入要echo的内容',
 	},
 	{
-		id: 2,
+		id: 3,
 		name: '🔍 扫描WiFi',
 		desc: '扫描本地WiFi网络并返回列表',
 		placeholder: '（此模板无需输入内容）',
@@ -107,7 +107,7 @@ const currentPlaceholder = computed(() => {
 const selectTemplate = (templateId: number) => {
 	selectedTemplate.value = templateId;
 	// 如果选择的是WiFi扫描模板，清空输入框
-	if (templateId === 2) {
+	if (templateId === 3) {
 		inputValue.value = '';
 	}
 };
@@ -118,8 +118,8 @@ const handleDisconnect = () => {
 
 const handleSend = () => {
 	// 如果是WiFi扫描模板，无需输入内容
-	if (selectedTemplate.value === 2) {
-		emit('send', '', 2);
+	if (selectedTemplate.value === 3) {
+		emit('send', '', 3);
 		return;
 	}
 

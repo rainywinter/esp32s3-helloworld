@@ -26,7 +26,7 @@ char* bluetooth_parse_and_build_response(const uint8_t *data, uint16_t length);
 void bluetooth_handle_echo(cJSON *response, cJSON *msg_item);
 
 /**
- * @brief 处理消息ID=2：扫描WiFi网络（支持分页）
+ * @brief 处理消息ID=3：扫描WiFi网络（支持分页）
  * 
  * @param response 响应JSON对象
  * @param msg_item 消息内容（可包含分页参数）

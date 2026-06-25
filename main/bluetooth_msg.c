@@ -50,6 +50,7 @@ char* bluetooth_parse_and_build_response(const uint8_t *data, uint16_t length)
     
     if (id_item != NULL && cJSON_IsNumber(id_item)) {
         int msg_id = (int)id_item->valuedouble;
+        cJSON_AddNumberToObject(response, "id", msg_id + 1);
         bluetooth_process_message_id(response, msg_id, msg_item);
     } else {
         cJSON_AddStringToObject(response, "err", "缺少或无效的id字段");
@@ -149,7 +150,7 @@ void bluetooth_process_message_id(cJSON *response, int msg_id, cJSON *msg_item)
         case 1: // echo类型：将收到的msg原样返回
             bluetooth_handle_echo(response, msg_item);
             break;
-        case 2: // 扫描WiFi网络
+        case 3: // 扫描WiFi网络
             bluetooth_handle_wifi_scan(response, msg_item);
             break;
         default:

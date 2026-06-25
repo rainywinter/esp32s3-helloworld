@@ -176,22 +176,65 @@ const groupedDevices = computed(() => {
 	return { myDevices, availableDevices };
 });
 
+const handleEchoResponse = (response: ResponseMessage): string => {
+	console.log('[蓝牙页面] 处理Echo响应:', response);
+	if (response.msg) {
+		return `🔄 Echo响应: ${response.msg}`;
+	}
+	return `🔄 Echo响应: 无内容`;
+};
+
+const handleWifiScanResponse = (response: ResponseMessage): string => {
+	console.log('[蓝牙页面] 处理WiFi扫描响应:', response);
+	if (response.msg && Array.isArray(response.msg)) {
+		const wifiList = response.msg as { ssid: string; rssi: number }[];
+		const total = response.total || wifiList.length;
+		const hasMore = response.has_more || false;
+		if (wifiList.length === 0) {
+			return `📶 WiFi扫描完成: 未发现WiFi网络`;
+		}
+		const wifiInfo = wifiList
+			.map(
+				(wifi, index) => `${index + 1}. ${wifi.ssid} (信号: ${wifi.rssi}dBm)`,
+			)
+			.join('\n');
+		return `📶 WiFi扫描完成: 共${total}个网络\n${wifiInfo}${hasMore ? '\n...还有更多网络' : ''}`;
+	} else if (response.err) {
+		return `📶 WiFi扫描失败: ${response.err}`;
+	}
+	return `📶 WiFi扫描完成`;
+};
+
+const handleUnknownResponse = (response: ResponseMessage): string => {
+	console.log('[蓝牙页面] 处理未知响应:', response);
+	if (response.err) {
+		return `❌ 错误: ${response.err}`;
+	} else if (response.msg) {
+		return `📤 响应: ${typeof response.msg === 'string' ? response.msg : JSON.stringify(response.msg)}`;
+	} else if (response.ack) {
+		return `📤 ACK: ${response.ack}`;
+	}
+	return `📤 未知响应`;
+};
+
 const handleDataReceived = (data: string) => {
 	const now = new Date();
 	const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
 
-	// 尝试解析JSON响应
 	const response = parseResponseMessage(data);
 	let displayContent = data;
 
 	if (response) {
-		// 成功解析为JSON响应
-		if (response.err) {
-			displayContent = `❌ 错误: ${response.err}`;
-		} else if (response.msg) {
-			displayContent = `✅ ${response.msg}`;
-		} else {
-			displayContent = `📤 ACK: ${response.ack}`;
+		switch (response.id) {
+			case 2:
+				displayContent = handleEchoResponse(response);
+				break;
+			case 4:
+				displayContent = handleWifiScanResponse(response);
+				break;
+			default:
+				displayContent = handleUnknownResponse(response);
+				break;
 		}
 	}
 
@@ -471,8 +514,8 @@ const handleSendCommand = async (command: string, templateId: number) => {
 	// 根据模板ID处理不同的指令
 	let messageContent: string | any[] = command.trim();
 
-	// WiFi扫描指令（id=2）不需要消息内容
-	if (templateId === 2) {
+	// WiFi扫描指令（id=3）不需要消息内容
+	if (templateId === 3) {
 		messageContent = '';
 	} else if (!messageContent) {
 		console.log('[蓝牙页面] 错误: 命令为空');
