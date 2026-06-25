@@ -456,10 +456,11 @@ const handleDisconnect = async (deviceId: string) => {
 	uni.showToast({ title: '已断开连接', icon: 'none' });
 };
 
-const handleSendCommand = async (command: string) => {
+const handleSendCommand = async (command: string, templateId: number) => {
 	console.log('[蓝牙页面] handleSendCommand 开始 ===================');
 	console.log('[蓝牙页面] 连接的设备ID:', connectedDevice.value);
 	console.log('[蓝牙页面] 输入的命令:', command);
+	console.log('[蓝牙页面] 模板ID:', templateId);
 
 	if (!connectedDevice.value) {
 		console.log('[蓝牙页面] 错误: 未连接设备');
@@ -467,15 +468,20 @@ const handleSendCommand = async (command: string) => {
 		return;
 	}
 
-	if (!command.trim()) {
+	// 根据模板ID处理不同的指令
+	let messageContent: string | any[] = command.trim();
+
+	// WiFi扫描指令（id=2）不需要消息内容
+	if (templateId === 2) {
+		messageContent = '';
+	} else if (!messageContent) {
 		console.log('[蓝牙页面] 错误: 命令为空');
 		uni.showToast({ title: '请输入消息内容', icon: 'none' });
 		return;
 	}
 
 	// 生成JSON格式的请求消息
-	// id=1 表示普通消息类型
-	const jsonMessage = createRequestMessage(1, command.trim());
+	const jsonMessage = createRequestMessage(templateId, messageContent);
 	console.log('[蓝牙页面] 生成的JSON消息:', jsonMessage);
 	console.log('[蓝牙页面] JSON消息长度:', jsonMessage.length);
 
