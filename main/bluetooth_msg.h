@@ -1,0 +1,48 @@
+#ifndef BLUETOOTH_MSG_H
+#define BLUETOOTH_MSG_H
+
+#include <stdint.h>
+#include "cJSON.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief 解析JSON消息并构建响应
+ * 
+ * @param data 接收到的原始数据
+ * @param length 数据长度
+ * @return char* 响应JSON字符串（需要调用者释放），失败返回NULL
+ */
+char* bluetooth_parse_and_build_response(const uint8_t *data, uint16_t length);
+
+/**
+ * @brief 处理消息ID=1：echo类型，将收到的msg原样返回
+ * 
+ * @param response 响应JSON对象
+ * @param msg_item 消息内容
+ */
+void bluetooth_handle_echo(cJSON *response, cJSON *msg_item);
+
+/**
+ * @brief 处理消息ID=2：扫描WiFi网络
+ * 
+ * @param response 响应JSON对象
+ */
+void bluetooth_handle_wifi_scan(cJSON *response);
+
+/**
+ * @brief 根据消息ID处理不同类型的消息
+ * 
+ * @param response 响应JSON对象
+ * @param msg_id 消息ID
+ * @param msg_item 消息内容
+ */
+void bluetooth_process_message_id(cJSON *response, int msg_id, cJSON *msg_item);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* BLUETOOTH_MSG_H */

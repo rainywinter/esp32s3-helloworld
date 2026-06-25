@@ -1,0 +1,130 @@
+#include "bluetooth_msg.h"
+#include "esp_log.h"
+#include "string.h"
+#include "wifi.h"
+
+static const char *TAG = "BLUETOOTH_MSG";
+
+// 解析JSON消息并构建响应
+char* bluetooth_parse_and_build_response(const uint8_t *data, uint16_t length)
+{
+    ESP_LOGI(TAG, "[蓝牙消息处理] 开始处理消息, 长度: %d", length);
+    
+    if (length == 0 || data == NULL) {
+        ESP_LOGE(TAG, "[蓝牙消息处理] 无效的消息数据: length=%d, data=%p", length, data);
+        return NULL;
+    }
+    
+    // 转换为字符串
+    char data_str[256];
+    memset(data_str, 0, sizeof(data_str));
+    strncpy(data_str, (char *)data, 
+            length < sizeof(data_str) - 1 ? length : sizeof(data_str) - 1);
+    
+    ESP_LOGI(TAG, "[蓝牙消息处理] 收到JSON消息: [%s]", data_str);
+    ESP_LOGI(TAG, "[蓝牙消息处理] 消息长度: %d", strlen(data_str));
+    
+    // 解析JSON
+    cJSON *root = cJSON_Parse(data_str);
+    if (root == NULL) {
+        ESP_LOGE(TAG, "JSON解析失败");
+        return NULL;
+    }
+    
+    // 获取seq字段
+    cJSON *seq_item = cJSON_GetObjectItem(root, "seq");
+    cJSON *id_item = cJSON_GetObjectItem(root, "id");
+    cJSON *msg_item = cJSON_GetObjectItem(root, "msg");
+    
+    if (seq_item == NULL || !cJSON_IsNumber(seq_item)) {
+        ESP_LOGE(TAG, "缺少或无效的seq字段");
+        cJSON_Delete(root);
+        return NULL;
+    }
+    
+    long long seq = seq_item->valuedouble;
+    
+    // 创建响应JSON
+    cJSON *response = cJSON_CreateObject();
+    cJSON_AddNumberToObject(response, "ack", seq);
+    
+    if (id_item != NULL && cJSON_IsNumber(id_item)) {
+        int msg_id = (int)id_item->valuedouble;
+        bluetooth_process_message_id(response, msg_id, msg_item);
+    } else {
+        cJSON_AddStringToObject(response, "err", "缺少或无效的id字段");
+        ESP_LOGE(TAG, "缺少或无效的id字段");
+    }
+    
+    // 转换为字符串
+    char *response_str = cJSON_Print(response);
+    if (response_str != NULL) {
+        ESP_LOGI(TAG, "生成响应: %s", response_str);
+    }
+    
+    // 释放内存
+    cJSON_Delete(root);
+    cJSON_Delete(response);
+    
+    return response_str;
+}
+
+// 处理消息ID=1：echo类型，将收到的msg原样返回
+void bluetooth_handle_echo(cJSON *response, cJSON *msg_item)
+{
+    if (msg_item != NULL && cJSON_IsString(msg_item)) {
+        cJSON_AddStringToObject(response, "msg", msg_item->valuestring);
+        ESP_LOGI(TAG, "echo消息原样返回: %s", msg_item->valuestring);
+    } else {
+        cJSON_AddStringToObject(response, "err", "缺少msg字段或msg不是字符串");
+        ESP_LOGE(TAG, "缺少msg字段或msg不是字符串");
+    }
+}
+
+// 处理消息ID=2：扫描WiFi网络
+void bluetooth_handle_wifi_scan(cJSON *response)
+{
+    ESP_LOGI(TAG, "开始扫描WiFi网络...");
+    
+    // 调用WiFi扫描函数，获取结构体结果
+    wifi_scan_result_t *scan_result = wifi_scan_networks();
+    if (scan_result != NULL) {
+        // 在蓝牙消息处理处构建JSON响应
+        cJSON *wifi_array = cJSON_CreateArray();
+        
+        for (uint16_t i = 0; i < scan_result->count; i++) {
+            cJSON *wifi_obj = cJSON_CreateObject();
+            cJSON_AddStringToObject(wifi_obj, "ssid", scan_result->networks[i].ssid);
+            cJSON_AddNumberToObject(wifi_obj, "rssi", scan_result->networks[i].rssi);
+            cJSON_AddItemToArray(wifi_array, wifi_obj);
+        }
+        
+        cJSON_AddItemToObject(response, "msg", wifi_array);
+        ESP_LOGI(TAG, "WiFi扫描完成，发现 %d 个网络", scan_result->count);
+        
+        // 释放扫描结果内存
+        wifi_free_scan_result(scan_result);
+    } else {
+        cJSON_AddStringToObject(response, "err", "WiFi扫描失败");
+        ESP_LOGE(TAG, "WiFi扫描失败");
+    }
+}
+
+// 根据消息ID处理不同类型的消息
+void bluetooth_process_message_id(cJSON *response, int msg_id, cJSON *msg_item)
+{
+    ESP_LOGI(TAG, "消息ID: %d", msg_id);
+    
+    switch (msg_id) {
+        case 1: // echo类型：将收到的msg原样返回
+            bluetooth_handle_echo(response, msg_item);
+            break;
+        case 2: // 扫描WiFi网络
+            bluetooth_handle_wifi_scan(response);
+            break;
+        default:
+            cJSON_AddStringToObject(response, "err", "未知消息类型");
+            ESP_LOGE(TAG, "未知消息类型: %d", msg_id);
+            break;
+    }
+}

@@ -4,8 +4,8 @@
 #include "esp_log.h"
 #include "esp_err.h"
 #include "esp_wifi.h"
-
-
+#include "string.h"
+#include "stdlib.h"
 
 #define WIFI_SSID "ychn2.4"
 #define WIFI_PASSWORD "home2026"
@@ -13,6 +13,8 @@
 
 static const char * TAG = "my_wifi";
 static int wifi_retry = 0;
+static bool wifi_auto_reconnect = true;  // 自动重连标志
+static TaskHandle_t scan_wait_task = NULL;  // 等待断开事件的任务句柄
 
 static void event_handler(void *arg, esp_event_base_t eb, int32_t eid, void *ed)
 {
@@ -24,10 +26,20 @@ static void event_handler(void *arg, esp_event_base_t eb, int32_t eid, void *ed)
 
     if (eb == WIFI_EVENT && eid == WIFI_EVENT_STA_DISCONNECTED){
         ESP_LOGI(TAG, "wifi station 断开连接");
-        if (wifi_retry < WIFI_MAX_RETRY){
+        
+        // 如果有任务在等待断开事件，通知它（事件驱动核心）
+        if (scan_wait_task != NULL) {
+            xTaskNotifyGive(scan_wait_task);
+            scan_wait_task = NULL;
+        }
+        
+        // 只有在允许自动重连时才进行重连
+        if (wifi_auto_reconnect && wifi_retry < WIFI_MAX_RETRY){
             esp_wifi_connect();
             wifi_retry++;
             ESP_LOGI(TAG, "wifi 重连, retry %d", wifi_retry);
+        }else if (!wifi_auto_reconnect){
+            ESP_LOGI(TAG, "wifi 自动重连已禁用，跳过重连");
         }else{
             ESP_LOGI(TAG, "wifi 重连失败, max retry %d", WIFI_MAX_RETRY);
         }
@@ -83,4 +95,187 @@ void wifi_start(void)
 {
     wifi_init_sta();
     wifi_connect();
+}
+
+/**
+ * @brief 等待WiFi断开连接（事件驱动方式）
+ * @param timeout_ms 超时时间（毫秒）
+ * @return true 断开成功，false 超时
+ */
+static bool wifi_wait_for_disconnect(uint32_t timeout_ms)
+{
+    // 先检查当前状态（可能已经断开）
+    wifi_ap_record_t ap_info;
+    esp_err_t ret = esp_wifi_sta_get_ap_info(&ap_info);
+    if (ret != ESP_OK || ap_info.ssid[0] == 0) {
+        ESP_LOGI(TAG, "WiFi已断开连接");
+        
+        // ⚠️ 关键修复：消费可能存在的通知，避免脏数据
+        // 如果之前已经有xTaskNotifyGive发送了通知，需要清除它
+        uint32_t dummy;
+        xTaskNotifyWait(0, ULONG_MAX, &dummy, 0);  // 超时0，非阻塞消费
+        
+        scan_wait_task = NULL;  // 清理句柄（句柄已在外部设置）
+        return true;
+    }
+    
+    // 句柄已在外部设置，直接等待断开事件（事件驱动核心）
+    BaseType_t result = xTaskNotifyWait(
+        0,                      // 清除掩码
+        ULONG_MAX,              // 退出时清除所有通知
+        NULL,                   // 不保存通知值
+        pdMS_TO_TICKS(timeout_ms) // 超时时间
+    );
+    
+    scan_wait_task = NULL;  // 清理句柄
+    
+    if (result == pdPASS) {
+        ESP_LOGI(TAG, "收到WiFi断开事件");
+        return true;
+    } else {
+        ESP_LOGE(TAG, "等待WiFi断开连接超时");
+        return false;
+    }
+}
+
+/**
+ * @brief 恢复WiFi自动重连并尝试重新连接
+ */
+static void wifi_resume_connection(void)
+{
+    wifi_auto_reconnect = true;
+    esp_wifi_connect();
+}
+
+/**
+ * @brief 内部WiFi扫描实现（不处理自动重连状态）
+ * @return wifi_scan_result_t* 扫描结果（需要调用者释放），失败返回NULL
+ */
+static wifi_scan_result_t* wifi_scan_internal(void)
+{
+    ESP_LOGI(TAG, "开始扫描WiFi网络...");
+    
+    // WiFi断开后需要短暂延迟，确保硬件就绪
+    vTaskDelay(pdMS_TO_TICKS(200));
+    
+    // 设置扫描配置（扫描所有信道）
+    wifi_scan_config_t scan_config = {
+        .ssid = 0,
+        .bssid = 0,
+        .channel = 0,  // 0表示扫描所有信道
+        .show_hidden = true
+    };
+    
+    // 开始扫描（使用阻塞模式，确保扫描完成）
+    esp_err_t ret = esp_wifi_scan_start(&scan_config, true);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "WiFi扫描启动失败: %s", esp_err_to_name(ret));
+        return NULL;
+    }
+    
+    // 获取扫描结果数量
+    uint16_t ap_count = 0;
+    ret = esp_wifi_scan_get_ap_num(&ap_count);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "获取AP数量失败: %s", esp_err_to_name(ret));
+        return NULL;
+    }
+    
+    ESP_LOGI(TAG, "扫描完成，发现 %d 个WiFi网络", ap_count);
+    
+    // 如果没有发现网络，直接分配并返回空结果
+    if (ap_count == 0) {
+        wifi_scan_result_t *result = (wifi_scan_result_t *)malloc(sizeof(wifi_scan_result_t));
+        if (!result) {
+            ESP_LOGE(TAG, "内存分配失败");
+            return NULL;
+        }
+        result->count = 0;
+        result->networks = NULL;
+        return result;
+    }
+    
+    // 获取AP记录（使用前再分配）
+    wifi_ap_record_t *ap_records = (wifi_ap_record_t *)malloc(ap_count * sizeof(wifi_ap_record_t));
+    if (!ap_records) {
+        ESP_LOGE(TAG, "内存分配失败");
+        return NULL;
+    }
+    
+    ret = esp_wifi_scan_get_ap_records(&ap_count, ap_records);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "获取AP记录失败: %s", esp_err_to_name(ret));
+        free(ap_records);
+        return NULL;
+    }
+    
+    // 分配结果结构体（使用前再分配）
+    wifi_scan_result_t *result = (wifi_scan_result_t *)malloc(sizeof(wifi_scan_result_t));
+    if (!result) {
+        ESP_LOGE(TAG, "内存分配失败");
+        free(ap_records);
+        return NULL;
+    }
+    
+    // 分配缓冲区存储AP信息（使用前再分配）
+    result->networks = (wifi_network_t *)malloc(ap_count * sizeof(wifi_network_t));
+    if (!result->networks) {
+        ESP_LOGE(TAG, "内存分配失败");
+        free(result);
+        free(ap_records);
+        return NULL;
+    }
+    
+    result->count = ap_count;
+    
+    // 复制AP信息到结果结构体
+    for (int i = 0; i < ap_count; i++) {
+        memset(result->networks[i].ssid, 0, sizeof(result->networks[i].ssid));
+        strncpy(result->networks[i].ssid, (char *)ap_records[i].ssid, sizeof(result->networks[i].ssid) - 1);
+        result->networks[i].rssi = ap_records[i].rssi;
+        
+        ESP_LOGI(TAG, "WiFi网络: %s, RSSI: %d dBm", result->networks[i].ssid, result->networks[i].rssi);
+    }
+    
+    free(ap_records);
+    return result;
+}
+
+wifi_scan_result_t* wifi_scan_networks(void)
+{
+    // 禁用自动重连，避免扫描时被event_handler打断
+    wifi_auto_reconnect = false;
+    
+    // ⚠️ 关键修复：先设置任务句柄，再断开连接
+    // 避免断开事件先触发，而句柄还未赋值的竞态条件
+    scan_wait_task = xTaskGetCurrentTaskHandle();
+    
+    // 停止当前的WiFi连接
+    esp_wifi_disconnect();
+    
+    // 等待WiFi完全断开连接后再扫描（事件驱动方式）
+    if (!wifi_wait_for_disconnect(3000)) {
+        ESP_LOGE(TAG, "WiFi断开连接失败，跳过扫描");
+        scan_wait_task = NULL;  // 清理句柄
+        wifi_resume_connection();
+        return NULL;
+    }
+    
+    // 执行扫描
+    wifi_scan_result_t *result = wifi_scan_internal();
+    
+    // 统一恢复自动重连并重新连接
+    wifi_resume_connection();
+    
+    return result;
+}
+
+void wifi_free_scan_result(wifi_scan_result_t *result)
+{
+    if (result) {
+        if (result->networks) {
+            free(result->networks);
+        }
+        free(result);
+    }
 }

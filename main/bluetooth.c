@@ -8,8 +8,8 @@
 #include "esp_gap_ble_api.h"
 #include "esp_bt_main.h"
 #include "esp_gatts_api.h"
-#include "cJSON.h"
 #include "bluetooth.h"
+#include "bluetooth_msg.h"
 
 static const char *TAG = "BLUETOOTH";
 static char device_name[32] = "ESP32S3-BLE";
@@ -71,97 +71,14 @@ static void bluetooth_handle_message(esp_gatt_if_t gatts_if, uint16_t conn_id,
         }
     }
     
-    if (length == 0 || data == NULL) {
-        ESP_LOGE(TAG, "[蓝牙消息处理] 无效的消息数据: length=%d, data=%p", length, data);
-        return;
-    }
-    
-    // 转换为字符串
-    char data_str[256];
-    memset(data_str, 0, sizeof(data_str));
-    strncpy(data_str, (char *)data, 
-            length < sizeof(data_str) - 1 ? length : sizeof(data_str) - 1);
-    
-    ESP_LOGI(TAG, "[蓝牙消息处理] 收到JSON消息: [%s]", data_str);
-    ESP_LOGI(TAG, "[蓝牙消息处理] 消息长度: %d", strlen(data_str));
-    
-    // 解析JSON
-    cJSON *root = cJSON_Parse(data_str);
-    if (root == NULL) {
-        ESP_LOGE(TAG, "JSON解析失败");
-        return;
-    }
-    
-    // 获取seq字段
-    cJSON *seq_item = cJSON_GetObjectItem(root, "seq");
-    cJSON *id_item = cJSON_GetObjectItem(root, "id");
-    cJSON *msg_item = cJSON_GetObjectItem(root, "msg");
-    
-    if (seq_item == NULL || !cJSON_IsNumber(seq_item)) {
-        ESP_LOGE(TAG, "缺少或无效的seq字段");
-        cJSON_Delete(root);
-        return;
-    }
-    
-    long long seq = seq_item->valuedouble;
-    
-    // 创建响应JSON
-    cJSON *response = cJSON_CreateObject();
-    cJSON_AddNumberToObject(response, "ack", seq);
-    
-    if (id_item != NULL && cJSON_IsNumber(id_item)) {
-        int msg_id = (int)id_item->valuedouble;
-        ESP_LOGI(TAG, "消息ID: %d", msg_id);
-        
-        // 根据消息ID处理不同类型的消息
-        switch (msg_id) {
-            case 1: // 普通消息类型
-                if (msg_item != NULL) {
-                    // 获取当前时间作为响应
-                    char time_str[64];
-                    struct timeval tv;
-                    struct tm tm_info;
-                    
-                    gettimeofday(&tv, NULL);
-                    localtime_r(&tv.tv_sec, &tm_info);
-                    
-                    snprintf(time_str, sizeof(time_str), "%04d-%02d-%02d %02d:%02d:%02d",
-                             tm_info.tm_year + 1900,
-                             tm_info.tm_mon + 1,
-                             tm_info.tm_mday,
-                             tm_info.tm_hour,
-                             tm_info.tm_min,
-                             tm_info.tm_sec);
-                    
-                    cJSON_AddStringToObject(response, "msg", time_str);
-                    ESP_LOGI(TAG, "生成响应消息: %s", time_str);
-                } else {
-                    cJSON_AddStringToObject(response, "err", "缺少msg字段");
-                    ESP_LOGE(TAG, "缺少msg字段");
-                }
-                break;
-            default:
-                cJSON_AddStringToObject(response, "err", "未知消息类型");
-                ESP_LOGE(TAG, "未知消息类型: %d", msg_id);
-                break;
-        }
-    } else {
-        cJSON_AddStringToObject(response, "err", "缺少或无效的id字段");
-        ESP_LOGE(TAG, "缺少或无效的id字段");
-    }
-    
-    // 转换为字符串并发送
-    char *response_str = cJSON_Print(response);
+    // 使用独立的消息处理模块解析JSON并构建响应
+    char *response_str = bluetooth_parse_and_build_response(data, length);
     if (response_str != NULL) {
         ESP_LOGI(TAG, "发送响应: %s", response_str);
         bluetooth_send_data(gatts_if, conn_id, 
                            (uint8_t *)response_str, strlen(response_str));
         free(response_str);
     }
-    
-    // 释放内存
-    cJSON_Delete(root);
-    cJSON_Delete(response);
     
     // 调用指令回调函数
     if (command_callback != NULL) {
