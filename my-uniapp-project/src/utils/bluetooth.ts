@@ -6,6 +6,9 @@ export const MSG_ID_ECHO_RESPONSE = 2; // echo响应
 export const MSG_ID_WIFI_SCAN_REQUEST = 3; // WiFi扫描请求
 export const MSG_ID_WIFI_SCAN_RESPONSE = 4; // WiFi扫描响应
 
+// 存储键常量定义
+export const CONNECTED_DEVICE_KEY = 'bluetooth_connected_device';
+
 export interface BluetoothDevice {
 	name: string;
 	deviceId: string;

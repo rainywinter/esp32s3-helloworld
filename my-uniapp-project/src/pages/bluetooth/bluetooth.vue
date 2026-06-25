@@ -31,29 +31,18 @@
 						<view
 							v-for="(device, index) in groupedDevices.myDevices"
 							:key="device.deviceId"
-							class="device-group"
+							class="device-item-wrap"
 						>
 							<BLTDeviceItem
 								:device="device"
 								:index="index"
 								:is-connected="connectedDevice === device.deviceId"
 								:is-connecting="connectingDevice === device.deviceId"
-								:is-expanded="expandedDeviceId === device.deviceId"
 								:is-in-my-devices="true"
 								@click="handleDeviceClick(device)"
 								@longpress="
 									(position) => handleDeviceLongPress(device, position)
 								"
-							/>
-
-							<BLTCommandPanel
-								v-if="
-									connectedDevice === device.deviceId &&
-									expandedDeviceId === device.deviceId
-								"
-								:responses="responseList"
-								@disconnect="handleDisconnect(device.deviceId)"
-								@send="handleSendCommand"
 							/>
 						</view>
 					</view>
@@ -67,26 +56,15 @@
 						<view
 							v-for="(device, index) in groupedDevices.availableDevices"
 							:key="device.deviceId"
-							class="device-group"
+							class="device-item-wrap"
 						>
 							<BLTDeviceItem
 								:device="device"
 								:index="index"
 								:is-connected="connectedDevice === device.deviceId"
 								:is-connecting="connectingDevice === device.deviceId"
-								:is-expanded="expandedDeviceId === device.deviceId"
 								:is-in-my-devices="false"
 								@click="handleDeviceClick(device)"
-							/>
-
-							<BLTCommandPanel
-								v-if="
-									connectedDevice === device.deviceId &&
-									expandedDeviceId === device.deviceId
-								"
-								:responses="responseList"
-								@disconnect="handleDisconnect(device.deviceId)"
-								@send="handleSendCommand"
 							/>
 						</view>
 					</view>
@@ -104,27 +82,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { onShow } from '@dcloudio/uni-app';
 import BLTDeviceItem from '@/components/BLTDeviceItem.vue';
-import BLTCommandPanel from '@/components/BLTCommandPanel.vue';
 import BubbleMenu from '@/components/BubbleMenu.vue';
 import {
 	scanBluetoothDevices,
 	connectDevice,
 	disconnectDevice,
-	sendCommand,
-	enableNotify,
 	discoverServicesAndCharacteristics,
 	getConnectedDeviceId,
 	BluetoothDevice,
-	createRequestMessage,
-	parseResponseMessage,
-	RequestMessage,
-	ResponseMessage,
-	MSG_ID_ECHO_REQUEST,
-	MSG_ID_ECHO_RESPONSE,
-	MSG_ID_WIFI_SCAN_REQUEST,
-	MSG_ID_WIFI_SCAN_RESPONSE,
+	CONNECTED_DEVICE_KEY,
 } from '@/utils/bluetooth';
 
 const deviceList = ref<BluetoothDevice[]>([]);
@@ -135,11 +104,7 @@ const bubbleMenuVisible = ref(false);
 const bubbleMenuPosition = ref({ x: 0, y: 0 });
 const deviceToRemove = ref<BluetoothDevice | null>(null);
 const btnRefresh = ref(false); // 按钮刷新状态
-const responseList = ref<{ time: string; content: string }[]>([]);
-const expandedDeviceId = ref<string>('');
 
-const CONNECTED_DEVICE_KEY = 'bluetooth_connected_device';
-const RESPONSES_KEY = 'bluetooth_responses';
 const CONNECTED_HISTORY_KEY = 'bluetooth_connected_history'; // 连接历史
 
 // 获取已连接过的设备列表
@@ -179,75 +144,6 @@ const groupedDevices = computed(() => {
 	);
 	return { myDevices, availableDevices };
 });
-
-const handleEchoResponse = (response: ResponseMessage): string => {
-	console.log('[蓝牙页面] 处理Echo响应:', response);
-	if (response.msg) {
-		return `🔄 Echo响应: ${response.msg}`;
-	}
-	return `🔄 Echo响应: 无内容`;
-};
-
-const handleWifiScanResponse = (response: ResponseMessage): string => {
-	console.log('[蓝牙页面] 处理WiFi扫描响应:', response);
-	if (response.msg && Array.isArray(response.msg)) {
-		const wifiList = response.msg as { ssid: string; rssi: number }[];
-		const total = response.total || wifiList.length;
-		const hasMore = response.has_more || false;
-		if (wifiList.length === 0) {
-			return `📶 WiFi扫描完成: 未发现WiFi网络`;
-		}
-		const wifiInfo = wifiList
-			.map(
-				(wifi, index) => `${index + 1}. ${wifi.ssid} (信号: ${wifi.rssi}dBm)`,
-			)
-			.join('\n');
-		return `📶 WiFi扫描完成: 共${total}个网络\n${wifiInfo}${hasMore ? '\n...还有更多网络' : ''}`;
-	} else if (response.err) {
-		return `📶 WiFi扫描失败: ${response.err}`;
-	}
-	return `📶 WiFi扫描完成`;
-};
-
-const handleUnknownResponse = (response: ResponseMessage): string => {
-	console.log('[蓝牙页面] 处理未知响应:', response);
-	if (response.err) {
-		return `❌ 错误: ${response.err}`;
-	} else if (response.msg) {
-		return `📤 响应: ${typeof response.msg === 'string' ? response.msg : JSON.stringify(response.msg)}`;
-	} else if (response.ack) {
-		return `📤 ACK: ${response.ack}`;
-	}
-	return `📤 未知响应`;
-};
-
-const handleDataReceived = (data: string) => {
-	const now = new Date();
-	const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
-
-	const response = parseResponseMessage(data);
-	let displayContent = data;
-
-	if (response) {
-		switch (response.id) {
-			case MSG_ID_ECHO_RESPONSE:
-				displayContent = handleEchoResponse(response);
-				break;
-			case MSG_ID_WIFI_SCAN_RESPONSE:
-				displayContent = handleWifiScanResponse(response);
-				break;
-			default:
-				displayContent = handleUnknownResponse(response);
-				break;
-		}
-	}
-
-	responseList.value.push({
-		time: timeStr,
-		content: displayContent,
-	});
-	console.log('[蓝牙页面] 收到数据:', data);
-};
 
 const handleScrollRefresh = async () => {
 	// 步骤1: 确保刷新动画显示（设置triggered为true）
@@ -304,17 +200,24 @@ const performScan = async () => {
 };
 
 const handleDeviceClick = (device: BluetoothDevice) => {
-	if (connectedDevice.value === device.deviceId) {
-		if (expandedDeviceId.value === device.deviceId) {
-			expandedDeviceId.value = '';
-		} else {
-			expandedDeviceId.value = device.deviceId;
-		}
-		return;
-	}
+	console.log('[蓝牙页面] 设备点击，设备ID:', device.deviceId);
+	console.log('[蓝牙页面] 设备名称:', device.name);
+	console.log('[蓝牙页面] 当前已连接设备:', connectedDevice.value);
 
-	if (expandedDeviceId.value) {
-		expandedDeviceId.value = '';
+	if (connectedDevice.value === device.deviceId) {
+		console.log('[蓝牙页面] 已连接，准备跳转到聊天页面');
+		const url = `/pages/bluetooth-chat/bluetooth-chat?deviceId=${device.deviceId}&deviceName=${encodeURIComponent(device.name || '未知设备')}`;
+		console.log('[蓝牙页面] 跳转URL:', url);
+		uni.navigateTo({
+			url: url,
+			success: () => {
+				console.log('[蓝牙页面] 跳转成功');
+			},
+			fail: (err) => {
+				console.error('[蓝牙页面] 跳转失败:', err);
+			},
+		});
+		return;
 	}
 
 	if (connectingDevice.value) {
@@ -391,7 +294,6 @@ const handleBubbleMenuRemove = async () => {
 			try {
 				await disconnectDevice(deviceId);
 				connectedDevice.value = '';
-				expandedDeviceId.value = '';
 				clearConnectionState();
 			} catch (err) {
 				console.error('[移除设备] 断开连接失败:', err);
@@ -425,7 +327,6 @@ const saveConnectionState = (deviceId: string) => {
 const clearConnectionState = () => {
 	console.log('[蓝牙页面] 清除连接状态');
 	uni.removeStorageSync(CONNECTED_DEVICE_KEY);
-	uni.removeStorageSync(RESPONSES_KEY);
 };
 
 const handleConnect = async (deviceId: string) => {
@@ -436,46 +337,22 @@ const handleConnect = async (deviceId: string) => {
 
 	if (result.success) {
 		connectedDevice.value = deviceId;
-		responseList.value = [];
 
-		try {
-			const discoverSuccess =
-				await discoverServicesAndCharacteristics(deviceId);
-			if (!discoverSuccess) {
-				uni.showModal({
-					title: '连接失败',
-					content: '未找到目标服务或特征',
-					showCancel: false,
-				});
-				await disconnectDevice(deviceId);
-				connectedDevice.value = '';
-				return;
-			}
+		uni.showToast({ title: '连接成功', icon: 'success' });
 
-			await enableNotify(deviceId, handleDataReceived);
-			console.log('[蓝牙页面] 数据监听已开启');
-			uni.showToast({ title: '连接成功', icon: 'success' });
+		// 保存连接状态
+		saveConnectionState(deviceId);
 
-			// 保存连接状态
-			saveConnectionState(deviceId);
+		// 添加到连接历史
+		addToConnectedHistory(deviceId);
 
-			// 添加到连接历史
-			addToConnectedHistory(deviceId);
-
-			// 更新设备列表中的连接状态，触发分组更新
-			const deviceIndex = deviceList.value.findIndex(
-				(d) => d.deviceId === deviceId,
-			);
-			if (deviceIndex !== -1) {
-				deviceList.value[deviceIndex].isConnected = true;
-				// 触发数组更新
-				deviceList.value = [...deviceList.value];
-			}
-		} catch (err) {
-			console.error('[蓝牙页面] 初始化失败:', err);
-			await disconnectDevice(deviceId);
-			connectedDevice.value = '';
-			uni.showToast({ title: '初始化失败', icon: 'none' });
+		// 更新设备列表中的连接状态，触发分组更新
+		const deviceIndex = deviceList.value.findIndex(
+			(d) => d.deviceId === deviceId,
+		);
+		if (deviceIndex !== -1) {
+			deviceList.value[deviceIndex].isConnected = true;
+			deviceList.value = [...deviceList.value];
 		}
 	} else {
 		if (result.error?.errCode === 10008) {
@@ -494,108 +371,57 @@ const handleConnect = async (deviceId: string) => {
 	}
 };
 
-const handleDisconnect = async (deviceId: string) => {
-	await disconnectDevice(deviceId);
-	connectedDevice.value = '';
-	expandedDeviceId.value = '';
-	responseList.value = [];
-	clearConnectionState();
-	uni.showToast({ title: '已断开连接', icon: 'none' });
-};
-
-const handleSendCommand = async (command: string, templateId: number) => {
-	console.log('[蓝牙页面] handleSendCommand 开始 ===================');
-	console.log('[蓝牙页面] 连接的设备ID:', connectedDevice.value);
-	console.log('[蓝牙页面] 输入的命令:', command);
-	console.log('[蓝牙页面] 模板ID:', templateId);
-
-	if (!connectedDevice.value) {
-		console.log('[蓝牙页面] 错误: 未连接设备');
-		uni.showToast({ title: '请先连接设备', icon: 'none' });
-		return;
-	}
-
-	// 根据模板ID处理不同的指令
-	let messageContent: string | any[] = command.trim();
-
-	// WiFi扫描指令不需要消息内容
-	if (templateId === MSG_ID_WIFI_SCAN_REQUEST) {
-		messageContent = '';
-	} else if (!messageContent) {
-		console.log('[蓝牙页面] 错误: 命令为空');
-		uni.showToast({ title: '请输入消息内容', icon: 'none' });
-		return;
-	}
-
-	// 生成JSON格式的请求消息
-	const jsonMessage = createRequestMessage(templateId, messageContent);
-	console.log('[蓝牙页面] 生成的JSON消息:', jsonMessage);
-	console.log('[蓝牙页面] JSON消息长度:', jsonMessage.length);
-
-	console.log('[蓝牙页面] 准备调用 sendCommand...');
-	const result = await sendCommand(connectedDevice.value, jsonMessage);
-
-	if (result.success) {
-		console.log('[蓝牙页面] 消息发送成功');
-	} else {
-		console.error('[蓝牙页面] 消息发送失败:', result.error);
-		uni.showToast({ title: '发送失败', icon: 'none' });
-	}
-
-	console.log('[蓝牙页面] handleSendCommand 完成 ===================');
-};
-
 const restoreConnectionState = async () => {
-	console.log('[蓝牙页面] 尝试恢复连接状态');
+	console.log('[蓝牙页面] ===== 尝试恢复连接状态 =====');
 
 	try {
-		// 获取保存的连接状态
 		const savedDeviceId = uni.getStorageSync(CONNECTED_DEVICE_KEY);
+		console.log('[蓝牙页面] 从存储获取的设备ID:', savedDeviceId);
+
 		if (!savedDeviceId) {
 			console.log('[蓝牙页面] 没有保存的连接状态');
+			if (connectedDevice.value) {
+				console.log('[蓝牙页面] 清除之前的连接状态');
+				connectedDevice.value = '';
+				deviceList.value.forEach((device) => {
+					device.isConnected = false;
+				});
+				deviceList.value = [...deviceList.value];
+			}
+			console.log('[蓝牙页面] ===== 恢复连接状态完成 =====');
 			return;
 		}
 
 		console.log('[蓝牙页面] 发现保存的设备ID:', savedDeviceId);
 
-		// 检查蓝牙是否仍处于连接状态
 		const currentDeviceId = await getConnectedDeviceId();
+		console.log('[蓝牙页面] 当前实际连接的设备ID:', currentDeviceId);
+
 		if (!currentDeviceId || currentDeviceId !== savedDeviceId) {
 			console.log('[蓝牙页面] 设备已断开连接，清除保存的状态');
 			clearConnectionState();
+			connectedDevice.value = '';
+			deviceList.value.forEach((device) => {
+				device.isConnected = false;
+			});
+			deviceList.value = [...deviceList.value];
+			console.log('[蓝牙页面] 连接状态已更新为未连接');
+			console.log('[蓝牙页面] ===== 恢复连接状态完成 =====');
 			return;
 		}
 
 		console.log('[蓝牙页面] 设备仍处于连接状态，恢复状态');
 		connectedDevice.value = savedDeviceId;
-		expandedDeviceId.value = savedDeviceId;
 
-		// 恢复响应列表
-		try {
-			const savedResponses = uni.getStorageSync(RESPONSES_KEY);
-			if (savedResponses && Array.isArray(savedResponses)) {
-				responseList.value = savedResponses;
-			}
-		} catch (e) {
-			console.error('[蓝牙页面] 恢复响应列表失败:', e);
-		}
-
-		// 重新开启数据监听
-		try {
-			await enableNotify(savedDeviceId, handleDataReceived);
-			console.log('[蓝牙页面] 数据监听已重新开启');
-		} catch (err) {
-			console.error('[蓝牙页面] 重新开启监听失败:', err);
-			// 如果监听开启失败，不清除状态，可能只是暂时的问题
-		}
+		deviceList.value.forEach((device) => {
+			device.isConnected = device.deviceId === savedDeviceId;
+		});
+		deviceList.value = [...deviceList.value];
+		console.log('[蓝牙页面] 连接状态已更新为已连接');
 	} catch (err) {
 		console.error('[蓝牙页面] 恢复连接状态失败:', err);
 	}
-};
-
-const saveResponses = () => {
-	console.log('[蓝牙页面] 保存响应列表');
-	uni.setStorageSync(RESPONSES_KEY, responseList.value);
+	console.log('[蓝牙页面] ===== 恢复连接状态完成 =====');
 };
 
 const loadSavedDevices = (): boolean => {
@@ -657,10 +483,17 @@ onMounted(async () => {
 	console.log('[蓝牙页面] 当前连接设备:', connectedDevice.value);
 });
 
-onUnmounted(() => {
-	// 保存响应列表
-	saveResponses();
+onShow(async () => {
+	console.log('========================================');
+	console.log('[蓝牙页面] onShow 被触发！');
+	console.log('========================================');
+	console.log('[蓝牙页面] 当前 connectedDevice:', connectedDevice.value);
+	console.log('[蓝牙页面] 当前设备列表数量:', deviceList.value.length);
+	await restoreConnectionState();
+	console.log('[蓝牙页面] restoreConnectionState 完成');
 });
+
+onUnmounted(() => {});
 </script>
 
 <style>
@@ -729,11 +562,8 @@ onUnmounted(() => {
 	margin-bottom: 5rpx;
 }
 
-.device-group {
-	border-radius: 20rpx;
-	overflow: hidden;
-	background-color: #fff;
-	box-shadow: 0 4rpx 20rpx rgba(0, 0, 0, 0.05);
+.device-item-wrap {
+	margin-bottom: 20rpx;
 }
 
 .empty-state {

@@ -12,6 +12,12 @@
 			"style": {
 				"navigationBarTitleText": "蓝牙设备列表"
 			}
+		},
+		{
+			"path": "pages/bluetooth-chat/bluetooth-chat",
+			"style": {
+				"navigationBarTitleText": "设备交互"
+			}
 		}
 	],
 	"globalStyle": {
