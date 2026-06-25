@@ -81,13 +81,38 @@ void bluetooth_handle_echo(cJSON *response, cJSON *msg_item)
     }
 }
 
-// 处理消息ID=2：扫描WiFi网络
-void bluetooth_handle_wifi_scan(cJSON *response)
+// 处理消息ID=2：扫描WiFi网络（支持分页）
+void bluetooth_handle_wifi_scan(cJSON *response, cJSON *msg_item)
 {
     ESP_LOGI(TAG, "开始扫描WiFi网络...");
     
-    // 调用WiFi扫描函数，获取结构体结果
-    wifi_scan_result_t *scan_result = wifi_scan_networks();
+    // 默认分页参数
+    int page = 0;
+    int page_size = 5;
+    
+    // 解析分页参数（如果msg字段是JSON字符串）
+    if (msg_item != NULL && cJSON_IsString(msg_item) && msg_item->valuestring != NULL && strlen(msg_item->valuestring) > 0) {
+        cJSON *params = cJSON_Parse(msg_item->valuestring);
+        if (params != NULL) {
+            cJSON *page_item = cJSON_GetObjectItem(params, "page");
+            cJSON *size_item = cJSON_GetObjectItem(params, "size");
+            
+            if (page_item != NULL && cJSON_IsNumber(page_item)) {
+                page = page_item->valueint;
+            }
+            if (size_item != NULL && cJSON_IsNumber(size_item)) {
+                page_size = size_item->valueint;
+                // 限制每页最大数量
+                if (page_size > 10) page_size = 10;
+            }
+            cJSON_Delete(params);
+        }
+    }
+    
+    ESP_LOGI(TAG, "分页参数: page=%d, size=%d", page, page_size);
+    
+    // 调用分页扫描函数，获取结构体结果
+    wifi_scan_result_t *scan_result = wifi_scan_networks_paged(page_size, page);
     if (scan_result != NULL) {
         // 在蓝牙消息处理处构建JSON响应
         cJSON *wifi_array = cJSON_CreateArray();
@@ -100,7 +125,12 @@ void bluetooth_handle_wifi_scan(cJSON *response)
         }
         
         cJSON_AddItemToObject(response, "msg", wifi_array);
-        ESP_LOGI(TAG, "WiFi扫描完成，发现 %d 个网络", scan_result->count);
+        cJSON_AddNumberToObject(response, "total", scan_result->total_count);
+        cJSON_AddBoolToObject(response, "has_more", scan_result->has_more);
+        
+        ESP_LOGI(TAG, "WiFi扫描完成，当前页返回 %d 个网络，总数 %d，是否有更多: %s", 
+                 scan_result->count, scan_result->total_count, 
+                 scan_result->has_more ? "是" : "否");
         
         // 释放扫描结果内存
         wifi_free_scan_result(scan_result);
@@ -120,7 +150,7 @@ void bluetooth_process_message_id(cJSON *response, int msg_id, cJSON *msg_item)
             bluetooth_handle_echo(response, msg_item);
             break;
         case 2: // 扫描WiFi网络
-            bluetooth_handle_wifi_scan(response);
+            bluetooth_handle_wifi_scan(response, msg_item);
             break;
         default:
             cJSON_AddStringToObject(response, "err", "未知消息类型");

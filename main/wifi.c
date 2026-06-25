@@ -6,15 +6,38 @@
 #include "esp_wifi.h"
 #include "string.h"
 #include "stdlib.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #define WIFI_SSID "ychn2.4"
 #define WIFI_PASSWORD "home2026"
 #define WIFI_MAX_RETRY 3
+#define MAX_WIFI_NETWORKS 20  // 最大扫描数量
 
 static const char * TAG = "my_wifi";
 static int wifi_retry = 0;
 static bool wifi_auto_reconnect = true;  // 自动重连标志
 static TaskHandle_t scan_wait_task = NULL;  // 等待断开事件的任务句柄
+
+// 缓存相关变量
+static wifi_scan_result_t *wifi_scan_cache = NULL;
+static uint32_t wifi_scan_timestamp = 0;
+#define CACHE_EXPIRE_MS 30000  // 缓存有效期30秒
+
+// 获取缓存的扫描结果
+static wifi_scan_result_t* wifi_get_cached_result(void) {
+    if (wifi_scan_cache != NULL) {
+        uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
+        if (now - wifi_scan_timestamp < CACHE_EXPIRE_MS) {
+            ESP_LOGI(TAG, "使用缓存的WiFi扫描结果");
+            return wifi_scan_cache;
+        }
+        // 缓存过期，释放旧数据
+        wifi_free_scan_result(wifi_scan_cache);
+        wifi_scan_cache = NULL;
+    }
+    return NULL;
+}
 
 static void event_handler(void *arg, esp_event_base_t eb, int32_t eid, void *ed)
 {
@@ -111,7 +134,6 @@ static bool wifi_wait_for_disconnect(uint32_t timeout_ms)
         ESP_LOGI(TAG, "WiFi已断开连接");
         
         // ⚠️ 关键修复：消费可能存在的通知，避免脏数据
-        // 如果之前已经有xTaskNotifyGive发送了通知，需要清除它
         uint32_t dummy;
         xTaskNotifyWait(0, ULONG_MAX, &dummy, 0);  // 超时0，非阻塞消费
         
@@ -191,8 +213,17 @@ static wifi_scan_result_t* wifi_scan_internal(void)
             return NULL;
         }
         result->count = 0;
+        result->total_count = 0;
+        result->has_more = false;
         result->networks = NULL;
         return result;
+    }
+    
+    // 限制返回的WiFi网络数量，避免蓝牙发送数据过长
+    uint16_t total_count = ap_count;
+    if (ap_count > MAX_WIFI_NETWORKS) {
+        ESP_LOGI(TAG, "WiFi网络数量超过限制，只返回前 %d 个", MAX_WIFI_NETWORKS);
+        ap_count = MAX_WIFI_NETWORKS;
     }
     
     // 获取AP记录（使用前再分配）
@@ -227,6 +258,8 @@ static wifi_scan_result_t* wifi_scan_internal(void)
     }
     
     result->count = ap_count;
+    result->total_count = total_count;
+    result->has_more = (total_count > ap_count);
     
     // 复制AP信息到结果结构体
     for (int i = 0; i < ap_count; i++) {
@@ -268,6 +301,56 @@ wifi_scan_result_t* wifi_scan_networks(void)
     wifi_resume_connection();
     
     return result;
+}
+
+/**
+ * @brief 分页扫描WiFi网络（支持缓存）
+ * @param page_size 每页大小
+ * @param page_num 页码（从0开始）
+ * @return wifi_scan_result_t* 扫描结果（需要调用者释放），失败返回NULL
+ */
+wifi_scan_result_t* wifi_scan_networks_paged(uint16_t page_size, uint16_t page_num) {
+    // 检查缓存
+    wifi_scan_result_t *cached = wifi_get_cached_result();
+    if (cached == NULL) {
+        // 执行实际扫描（调用现有的扫描函数）
+        cached = wifi_scan_networks();
+        if (cached == NULL) {
+            return NULL;
+        }
+        // 缓存结果
+        wifi_scan_cache = cached;
+        wifi_scan_timestamp = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    }
+    
+    // 计算分页
+    uint16_t start = page_num * page_size;
+    if (start >= cached->total_count) {
+        // 超出范围，返回空结果
+        wifi_scan_result_t *empty = malloc(sizeof(wifi_scan_result_t));
+        empty->count = 0;
+        empty->total_count = cached->total_count;
+        empty->has_more = false;
+        empty->networks = NULL;
+        return empty;
+    }
+    
+    // 提取当前页数据
+    uint16_t end = (start + page_size > cached->total_count) ? 
+                   cached->total_count : (start + page_size);
+    uint16_t page_count = end - start;
+    
+    wifi_scan_result_t *page = malloc(sizeof(wifi_scan_result_t));
+    page->count = page_count;
+    page->total_count = cached->total_count;
+    page->has_more = (end < cached->total_count);
+    page->networks = malloc(page_count * sizeof(wifi_network_t));
+    
+    for (int i = 0; i < page_count; i++) {
+        memcpy(&page->networks[i], &cached->networks[start + i], sizeof(wifi_network_t));
+    }
+    
+    return page;
 }
 
 void wifi_free_scan_result(wifi_scan_result_t *result)
