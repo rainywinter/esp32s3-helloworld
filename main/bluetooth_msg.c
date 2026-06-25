@@ -147,10 +147,10 @@ void bluetooth_process_message_id(cJSON *response, int msg_id, cJSON *msg_item)
     ESP_LOGI(TAG, "消息ID: %d", msg_id);
     
     switch (msg_id) {
-        case 1: // echo类型：将收到的msg原样返回
+        case MSG_ID_ECHO_REQUEST: // echo类型：将收到的msg原样返回
             bluetooth_handle_echo(response, msg_item);
             break;
-        case 3: // 扫描WiFi网络
+        case MSG_ID_WIFI_SCAN_REQUEST: // 扫描WiFi网络
             bluetooth_handle_wifi_scan(response, msg_item);
             break;
         default:

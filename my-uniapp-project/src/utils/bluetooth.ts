@@ -1,5 +1,11 @@
 import { stringToArrayBuffer, arrayBufferToString } from './utf8';
 
+// 消息ID常量定义
+export const MSG_ID_ECHO_REQUEST = 1; // echo请求
+export const MSG_ID_ECHO_RESPONSE = 2; // echo响应
+export const MSG_ID_WIFI_SCAN_REQUEST = 3; // WiFi扫描请求
+export const MSG_ID_WIFI_SCAN_RESPONSE = 4; // WiFi扫描响应
+
 export interface BluetoothDevice {
 	name: string;
 	deviceId: string;
@@ -27,8 +33,11 @@ export interface RequestMessage {
 
 export interface ResponseMessage {
 	ack: number; // 对应发送方的seq
+	id: number; // 响应消息ID（请求ID+1）
 	err?: string; // 错误信息（可选）
 	msg?: string | any[]; // 响应消息体（可选）
+	total?: number; // WiFi扫描总数（可选）
+	has_more?: boolean; // 是否有更多数据（可选）
 }
 
 const openBluetoothAdapter = (): Promise<void> => {

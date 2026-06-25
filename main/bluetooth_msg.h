@@ -8,6 +8,12 @@
 extern "C" {
 #endif
 
+/* 消息ID常量定义 */
+#define MSG_ID_ECHO_REQUEST      1    /* echo请求 */
+#define MSG_ID_ECHO_RESPONSE     2    /* echo响应 */
+#define MSG_ID_WIFI_SCAN_REQUEST 3    /* WiFi扫描请求 */
+#define MSG_ID_WIFI_SCAN_RESPONSE 4   /* WiFi扫描响应 */
+
 /**
  * @brief 解析JSON消息并构建响应
  * 
@@ -18,7 +24,7 @@ extern "C" {
 char* bluetooth_parse_and_build_response(const uint8_t *data, uint16_t length);
 
 /**
- * @brief 处理消息ID=1：echo类型，将收到的msg原样返回
+ * @brief 处理消息ID=MSG_ID_ECHO_REQUEST：echo类型，将收到的msg原样返回
  * 
  * @param response 响应JSON对象
  * @param msg_item 消息内容
@@ -26,7 +32,7 @@ char* bluetooth_parse_and_build_response(const uint8_t *data, uint16_t length);
 void bluetooth_handle_echo(cJSON *response, cJSON *msg_item);
 
 /**
- * @brief 处理消息ID=3：扫描WiFi网络（支持分页）
+ * @brief 处理消息ID=MSG_ID_WIFI_SCAN_REQUEST：扫描WiFi网络（支持分页）
  * 
  * @param response 响应JSON对象
  * @param msg_item 消息内容（可包含分页参数）

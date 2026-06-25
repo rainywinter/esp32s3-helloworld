@@ -121,6 +121,10 @@ import {
 	parseResponseMessage,
 	RequestMessage,
 	ResponseMessage,
+	MSG_ID_ECHO_REQUEST,
+	MSG_ID_ECHO_RESPONSE,
+	MSG_ID_WIFI_SCAN_REQUEST,
+	MSG_ID_WIFI_SCAN_RESPONSE,
 } from '@/utils/bluetooth';
 
 const deviceList = ref<BluetoothDevice[]>([]);
@@ -226,10 +230,10 @@ const handleDataReceived = (data: string) => {
 
 	if (response) {
 		switch (response.id) {
-			case 2:
+			case MSG_ID_ECHO_RESPONSE:
 				displayContent = handleEchoResponse(response);
 				break;
-			case 4:
+			case MSG_ID_WIFI_SCAN_RESPONSE:
 				displayContent = handleWifiScanResponse(response);
 				break;
 			default:
@@ -514,8 +518,8 @@ const handleSendCommand = async (command: string, templateId: number) => {
 	// 根据模板ID处理不同的指令
 	let messageContent: string | any[] = command.trim();
 
-	// WiFi扫描指令（id=3）不需要消息内容
-	if (templateId === 3) {
+	// WiFi扫描指令不需要消息内容
+	if (templateId === MSG_ID_WIFI_SCAN_REQUEST) {
 		messageContent = '';
 	} else if (!messageContent) {
 		console.log('[蓝牙页面] 错误: 命令为空');

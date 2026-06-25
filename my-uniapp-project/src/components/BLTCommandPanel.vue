@@ -30,7 +30,7 @@
 				v-model="inputValue"
 				:placeholder="currentPlaceholder"
 				@confirm="handleSend"
-				:disabled="selectedTemplate === 3"
+				:disabled="selectedTemplate === MSG_ID_WIFI_SCAN_REQUEST"
 			/>
 			<button class="send-btn" @click="handleSend">发送</button>
 		</view>
@@ -55,6 +55,10 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
+import {
+	MSG_ID_ECHO_REQUEST,
+	MSG_ID_WIFI_SCAN_REQUEST,
+} from '@/utils/bluetooth';
 
 interface ResponseItem {
 	time: string;
@@ -78,18 +82,18 @@ const emit = defineEmits<{
 }>();
 
 const inputValue = ref('');
-const selectedTemplate = ref(1);
+const selectedTemplate = ref(MSG_ID_ECHO_REQUEST);
 
 // 指令模板定义
 const commandTemplates: CommandTemplate[] = [
 	{
-		id: 1,
+		id: MSG_ID_ECHO_REQUEST,
 		name: '📝 Echo消息',
 		desc: '设备将收到的消息原样返回',
 		placeholder: '输入要echo的内容',
 	},
 	{
-		id: 3,
+		id: MSG_ID_WIFI_SCAN_REQUEST,
 		name: '🔍 扫描WiFi',
 		desc: '扫描本地WiFi网络并返回列表',
 		placeholder: '（此模板无需输入内容）',
@@ -107,7 +111,7 @@ const currentPlaceholder = computed(() => {
 const selectTemplate = (templateId: number) => {
 	selectedTemplate.value = templateId;
 	// 如果选择的是WiFi扫描模板，清空输入框
-	if (templateId === 3) {
+	if (templateId === MSG_ID_WIFI_SCAN_REQUEST) {
 		inputValue.value = '';
 	}
 };
@@ -118,8 +122,8 @@ const handleDisconnect = () => {
 
 const handleSend = () => {
 	// 如果是WiFi扫描模板，无需输入内容
-	if (selectedTemplate.value === 3) {
-		emit('send', '', 3);
+	if (selectedTemplate.value === MSG_ID_WIFI_SCAN_REQUEST) {
+		emit('send', '', MSG_ID_WIFI_SCAN_REQUEST);
 		return;
 	}
 
@@ -128,7 +132,7 @@ const handleSend = () => {
 		uni.showToast({ title: '请输入消息内容', icon: 'none' });
 		return;
 	}
-	emit('send', inputValue.value.trim(), 1);
+	emit('send', inputValue.value.trim(), MSG_ID_ECHO_REQUEST);
 	inputValue.value = '';
 };
 </script>
