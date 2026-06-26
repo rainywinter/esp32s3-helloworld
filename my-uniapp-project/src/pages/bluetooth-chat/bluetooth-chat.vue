@@ -69,19 +69,32 @@ const handleWifiScanResponse = async (
 			console.log(
 				`[蓝牙聊天] WiFi扫描还有更多数据，请求第${currentWifiPage.value}页...`,
 			);
-			const pageParams = JSON.stringify({
-				page: currentWifiPage.value,
-				size: wifiPageSize,
-			});
-			const jsonMessage = createRequestMessage(
-				MSG_ID_WIFI_SCAN_REQUEST,
-				pageParams,
-			);
-			const result = await sendCommand(deviceId.value, jsonMessage);
-			if (!result.success) {
-				console.error('[蓝牙聊天] 请求更多WiFi数据失败:', result.error);
-			}
-			return `📶 WiFi扫描中: 已发现${accumulatedWifiList.value.length}/${total}个网络...`;
+
+			const currentPageNum = currentWifiPage.value;
+			setTimeout(async () => {
+				const pageParams = JSON.stringify({
+					page: currentPageNum,
+					size: wifiPageSize,
+				});
+				const jsonMessage = createRequestMessage(
+					MSG_ID_WIFI_SCAN_REQUEST,
+					pageParams,
+				);
+				const result = await sendCommand(deviceId.value, jsonMessage);
+				if (!result.success) {
+					console.error('[蓝牙聊天] 请求更多WiFi数据失败:', result.error);
+					isWifiScanning.value = false;
+					currentWifiPage.value = 0;
+				}
+			}, 100);
+
+			const currentWifiInfo = wifiList
+				.map(
+					(wifi, index) =>
+						`${accumulatedWifiList.value.length - wifiList.length + index + 1}. ${wifi.ssid} (信号: ${wifi.rssi}dBm)`,
+				)
+				.join('\n');
+			return `📶 WiFi扫描中 (第${currentPageNum + 1}页):\n${currentWifiInfo}\n已发现 ${accumulatedWifiList.value.length}/${total} 个网络...`;
 		} else {
 			isWifiScanning.value = false;
 			currentWifiPage.value = 0;
