@@ -57,10 +57,10 @@ char* bluetooth_parse_and_build_response(const uint8_t *data, uint16_t length)
         ESP_LOGE(TAG, "缺少或无效的id字段");
     }
     
-    // 转换为字符串
-    char *response_str = cJSON_Print(response);
+    // 转换为字符串（使用无格式版本以提高性能）
+    char *response_str = cJSON_PrintUnformatted(response);
     if (response_str != NULL) {
-        ESP_LOGI(TAG, "生成响应: %s", response_str);
+        ESP_LOGI(TAG, "生成响应，长度: %d", strlen(response_str));
     }
     
     // 释放内存
@@ -103,11 +103,17 @@ void bluetooth_handle_wifi_scan(cJSON *response, cJSON *msg_item)
             }
             if (size_item != NULL && cJSON_IsNumber(size_item)) {
                 page_size = size_item->valueint;
-                // 限制每页最大数量
-                if (page_size > 10) page_size = 10;
             }
             cJSON_Delete(params);
         }
+    }
+    
+    // 限制每页最大数量，避免JSON构建耗时过长
+    if (page_size > 8) {
+        page_size = 8;
+    }
+    if (page_size < 1) {
+        page_size = 5;
     }
     
     ESP_LOGI(TAG, "分页参数: page=%d, size=%d", page, page_size);
@@ -123,6 +129,8 @@ void bluetooth_handle_wifi_scan(cJSON *response, cJSON *msg_item)
             cJSON_AddStringToObject(wifi_obj, "ssid", scan_result->networks[i].ssid);
             cJSON_AddNumberToObject(wifi_obj, "rssi", scan_result->networks[i].rssi);
             cJSON_AddItemToArray(wifi_array, wifi_obj);
+            
+            ESP_LOGI(TAG, "WiFi网络: %s, RSSI: %d dBm", scan_result->networks[i].ssid, scan_result->networks[i].rssi);
         }
         
         cJSON_AddItemToObject(response, "msg", wifi_array);

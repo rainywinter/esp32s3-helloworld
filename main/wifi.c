@@ -12,7 +12,6 @@
 #define WIFI_SSID "ychn2.4"
 #define WIFI_PASSWORD "home2026"
 #define WIFI_MAX_RETRY 3
-#define MAX_WIFI_NETWORKS 20  // 最大扫描数量
 
 static const char * TAG = "my_wifi";
 static int wifi_retry = 0;
@@ -219,12 +218,8 @@ static wifi_scan_result_t* wifi_scan_internal(void)
         return result;
     }
     
-    // 限制返回的WiFi网络数量，避免蓝牙发送数据过长
+    // 由于支持分页发送，不再限制最大扫描数量
     uint16_t total_count = ap_count;
-    if (ap_count > MAX_WIFI_NETWORKS) {
-        ESP_LOGI(TAG, "WiFi网络数量超过限制，只返回前 %d 个", MAX_WIFI_NETWORKS);
-        ap_count = MAX_WIFI_NETWORKS;
-    }
     
     // 获取AP记录（使用前再分配）
     wifi_ap_record_t *ap_records = (wifi_ap_record_t *)malloc(ap_count * sizeof(wifi_ap_record_t));
@@ -264,10 +259,17 @@ static wifi_scan_result_t* wifi_scan_internal(void)
     // 复制AP信息到结果结构体
     for (int i = 0; i < ap_count; i++) {
         memset(result->networks[i].ssid, 0, sizeof(result->networks[i].ssid));
-        strncpy(result->networks[i].ssid, (char *)ap_records[i].ssid, sizeof(result->networks[i].ssid) - 1);
-        result->networks[i].rssi = ap_records[i].rssi;
         
-        ESP_LOGI(TAG, "WiFi网络: %s, RSSI: %d dBm", result->networks[i].ssid, result->networks[i].rssi);
+        // 检查SSID是否为空（隐藏网络）
+        if (ap_records[i].ssid[0] == 0) {
+            strncpy(result->networks[i].ssid, "(隐藏网络)", sizeof(result->networks[i].ssid) - 1);
+            ESP_LOGI(TAG, "WiFi网络: (隐藏网络), RSSI: %d dBm", ap_records[i].rssi);
+        } else {
+            strncpy(result->networks[i].ssid, (char *)ap_records[i].ssid, sizeof(result->networks[i].ssid) - 1);
+            ESP_LOGI(TAG, "WiFi网络: %s, RSSI: %d dBm", result->networks[i].ssid, ap_records[i].rssi);
+        }
+        
+        result->networks[i].rssi = ap_records[i].rssi;
     }
     
     free(ap_records);
