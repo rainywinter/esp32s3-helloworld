@@ -40,6 +40,10 @@ import {
 const deviceId = ref('');
 const deviceName = ref('蓝牙设备');
 const responseList = ref<{ time: string; content: string }[]>([]);
+const accumulatedWifiList = ref<{ ssid: string; rssi: number }[]>([]);
+const isWifiScanning = ref(false);
+const currentWifiPage = ref(0);
+const wifiPageSize = 5;
 
 const handleEchoResponse = (response: ResponseMessage): string => {
 	console.log('[蓝牙聊天] 处理Echo响应:', response);
@@ -49,24 +53,59 @@ const handleEchoResponse = (response: ResponseMessage): string => {
 	return `🔄 Echo响应: 无内容`;
 };
 
-const handleWifiScanResponse = (response: ResponseMessage): string => {
+const handleWifiScanResponse = async (
+	response: ResponseMessage,
+): Promise<string> => {
 	console.log('[蓝牙聊天] 处理WiFi扫描响应:', response);
 	if (response.msg && Array.isArray(response.msg)) {
 		const wifiList = response.msg as { ssid: string; rssi: number }[];
 		const total = response.total || wifiList.length;
 		const hasMore = response.has_more || false;
-		if (wifiList.length === 0) {
-			return `📶 WiFi扫描完成: 未发现WiFi网络`;
+
+		accumulatedWifiList.value.push(...wifiList);
+
+		if (hasMore) {
+			currentWifiPage.value++;
+			console.log(
+				`[蓝牙聊天] WiFi扫描还有更多数据，请求第${currentWifiPage.value}页...`,
+			);
+			const pageParams = JSON.stringify({
+				page: currentWifiPage.value,
+				size: wifiPageSize,
+			});
+			const jsonMessage = createRequestMessage(
+				MSG_ID_WIFI_SCAN_REQUEST,
+				pageParams,
+			);
+			const result = await sendCommand(deviceId.value, jsonMessage);
+			if (!result.success) {
+				console.error('[蓝牙聊天] 请求更多WiFi数据失败:', result.error);
+			}
+			return `📶 WiFi扫描中: 已发现${accumulatedWifiList.value.length}/${total}个网络...`;
+		} else {
+			isWifiScanning.value = false;
+			currentWifiPage.value = 0;
+			const finalList = accumulatedWifiList.value;
+			accumulatedWifiList.value = [];
+
+			if (finalList.length === 0) {
+				return `📶 WiFi扫描完成: 未发现WiFi网络`;
+			}
+			const wifiInfo = finalList
+				.map(
+					(wifi, index) => `${index + 1}. ${wifi.ssid} (信号: ${wifi.rssi}dBm)`,
+				)
+				.join('\n');
+			return `📶 WiFi扫描完成: 共${total}个网络\n${wifiInfo}`;
 		}
-		const wifiInfo = wifiList
-			.map(
-				(wifi, index) => `${index + 1}. ${wifi.ssid} (信号: ${wifi.rssi}dBm)`,
-			)
-			.join('\n');
-		return `📶 WiFi扫描完成: 共${total}个网络\n${wifiInfo}${hasMore ? '\n...还有更多网络' : ''}`;
 	} else if (response.err) {
+		isWifiScanning.value = false;
+		currentWifiPage.value = 0;
+		accumulatedWifiList.value = [];
 		return `📶 WiFi扫描失败: ${response.err}`;
 	}
+	isWifiScanning.value = false;
+	currentWifiPage.value = 0;
 	return `📶 WiFi扫描完成`;
 };
 
@@ -82,7 +121,7 @@ const handleUnknownResponse = (response: ResponseMessage): string => {
 	return `📤 未知响应`;
 };
 
-const handleDataReceived = (data: string) => {
+const handleDataReceived = async (data: string) => {
 	const now = new Date();
 	const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
 
@@ -95,7 +134,7 @@ const handleDataReceived = (data: string) => {
 				displayContent = handleEchoResponse(response);
 				break;
 			case MSG_ID_WIFI_SCAN_RESPONSE:
-				displayContent = handleWifiScanResponse(response);
+				displayContent = await handleWifiScanResponse(response);
 				break;
 			default:
 				displayContent = handleUnknownResponse(response);
@@ -139,10 +178,18 @@ const handleDisconnect = async () => {
 const handleSendCommand = async (command: string, templateId: number) => {
 	console.log('[蓝牙聊天] 发送指令:', command, templateId);
 
+	if (templateId === MSG_ID_WIFI_SCAN_REQUEST && isWifiScanning.value) {
+		uni.showToast({ title: '正在扫描中，请等待', icon: 'none' });
+		return;
+	}
+
 	let messageContent: string | any[] = command.trim();
 
 	if (templateId === MSG_ID_WIFI_SCAN_REQUEST) {
-		messageContent = '';
+		messageContent = JSON.stringify({ page: 0, size: wifiPageSize });
+		isWifiScanning.value = true;
+		currentWifiPage.value = 0;
+		accumulatedWifiList.value = [];
 	} else if (!messageContent) {
 		uni.showToast({ title: '请输入消息内容', icon: 'none' });
 		return;
@@ -156,6 +203,10 @@ const handleSendCommand = async (command: string, templateId: number) => {
 	if (!result.success) {
 		console.error('[蓝牙聊天] 发送失败:', result.error);
 		uni.showToast({ title: '发送失败', icon: 'none' });
+		if (templateId === MSG_ID_WIFI_SCAN_REQUEST) {
+			isWifiScanning.value = false;
+			accumulatedWifiList.value = [];
+		}
 	}
 };
 
