@@ -406,7 +406,9 @@ export const createRequestMessage = (
 // 解析响应消息
 export const parseResponseMessage = (data: string): ResponseMessage | null => {
 	try {
-		return JSON.parse(data) as ResponseMessage;
+		const parsed = JSON.parse(data) as ResponseMessage;
+		console.log('[蓝牙工具] 解析响应消息:', parsed);
+		return parsed;
 	} catch {
 		console.error('[蓝牙工具] 解析响应消息失败:', data);
 		return null;
