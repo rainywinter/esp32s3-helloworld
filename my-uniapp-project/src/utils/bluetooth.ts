@@ -5,6 +5,8 @@ export const MSG_ID_ECHO_REQUEST = 1; // echo请求
 export const MSG_ID_ECHO_RESPONSE = 2; // echo响应
 export const MSG_ID_WIFI_SCAN_REQUEST = 3; // WiFi扫描请求
 export const MSG_ID_WIFI_SCAN_RESPONSE = 4; // WiFi扫描响应
+export const MSG_ID_WIFI_CONNECT_REQUEST = 5; // WiFi连接请求
+export const MSG_ID_WIFI_CONNECT_RESPONSE = 6; // WiFi连接响应
 
 // 存储键常量定义
 export const CONNECTED_DEVICE_KEY = 'bluetooth_connected_device';

@@ -1,5 +1,6 @@
 #include "bluetooth_msg.h"
 #include "esp_log.h"
+#include "esp_err.h"
 #include "string.h"
 #include "wifi.h"
 
@@ -149,6 +150,69 @@ void bluetooth_handle_wifi_scan(cJSON *response, cJSON *msg_item)
     }
 }
 
+// 处理消息ID=MSG_ID_WIFI_CONNECT_REQUEST：连接WiFi网络
+void bluetooth_handle_wifi_connect(cJSON *response, cJSON *msg_item)
+{
+    ESP_LOGI(TAG, "开始处理WiFi连接请求...");
+    
+    if (msg_item == NULL || !cJSON_IsString(msg_item) || msg_item->valuestring == NULL) {
+        cJSON_AddStringToObject(response, "err", "缺少msg字段或msg不是字符串");
+        ESP_LOGE(TAG, "缺少msg字段或msg不是字符串");
+        return;
+    }
+    
+    // 解析msg中的JSON内容（包含ssid和password）
+    cJSON *params = cJSON_Parse(msg_item->valuestring);
+    if (params == NULL) {
+        cJSON_AddStringToObject(response, "err", "msg字段不是有效的JSON格式");
+        ESP_LOGE(TAG, "msg字段不是有效的JSON格式: %s", msg_item->valuestring);
+        return;
+    }
+    
+    // 获取ssid和password字段
+    cJSON *ssid_item = cJSON_GetObjectItem(params, "ssid");
+    cJSON *password_item = cJSON_GetObjectItem(params, "password");
+    
+    if (ssid_item == NULL || !cJSON_IsString(ssid_item) || ssid_item->valuestring == NULL) {
+        cJSON_AddStringToObject(response, "err", "缺少或无效的ssid字段");
+        ESP_LOGE(TAG, "缺少或无效的ssid字段");
+        cJSON_Delete(params);
+        return;
+    }
+    
+    if (password_item == NULL || !cJSON_IsString(password_item) || password_item->valuestring == NULL) {
+        cJSON_AddStringToObject(response, "err", "缺少或无效的password字段");
+        ESP_LOGE(TAG, "缺少或无效的password字段");
+        cJSON_Delete(params);
+        return;
+    }
+    
+    const char *ssid = ssid_item->valuestring;
+    const char *password = password_item->valuestring;
+    
+    ESP_LOGI(TAG, "WiFi连接请求: SSID=%s, 密码长度=%d", ssid, strlen(password));
+    
+    // 验证密码长度（至少8位）
+    if (strlen(password) < 8) {
+        cJSON_AddStringToObject(response, "err", "密码长度不足8位");
+        ESP_LOGE(TAG, "密码长度不足8位");
+        cJSON_Delete(params);
+        return;
+    }
+    
+    // 调用WiFi连接函数
+    esp_err_t ret = wifi_connect_to_network(ssid, password);
+    if (ret == ESP_OK) {
+        cJSON_AddStringToObject(response, "msg", "连接请求已发送，正在连接");
+        ESP_LOGI(TAG, "WiFi连接请求已发送");
+    } else {
+        cJSON_AddStringToObject(response, "err", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "WiFi连接失败: %s", esp_err_to_name(ret));
+    }
+    
+    cJSON_Delete(params);
+}
+
 // 根据消息ID处理不同类型的消息
 void bluetooth_process_message_id(cJSON *response, int msg_id, cJSON *msg_item)
 {
@@ -160,6 +224,9 @@ void bluetooth_process_message_id(cJSON *response, int msg_id, cJSON *msg_item)
             break;
         case MSG_ID_WIFI_SCAN_REQUEST: // 扫描WiFi网络
             bluetooth_handle_wifi_scan(response, msg_item);
+            break;
+        case MSG_ID_WIFI_CONNECT_REQUEST: // 连接WiFi网络
+            bluetooth_handle_wifi_connect(response, msg_item);
             break;
         default:
             cJSON_AddStringToObject(response, "err", "未知消息类型");

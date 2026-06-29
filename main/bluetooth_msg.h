@@ -9,10 +9,12 @@ extern "C" {
 #endif
 
 /* 消息ID常量定义 */
-#define MSG_ID_ECHO_REQUEST      1    /* echo请求 */
-#define MSG_ID_ECHO_RESPONSE     2    /* echo响应 */
-#define MSG_ID_WIFI_SCAN_REQUEST 3    /* WiFi扫描请求 */
-#define MSG_ID_WIFI_SCAN_RESPONSE 4   /* WiFi扫描响应 */
+#define MSG_ID_ECHO_REQUEST        1    /* echo请求 */
+#define MSG_ID_ECHO_RESPONSE       2    /* echo响应 */
+#define MSG_ID_WIFI_SCAN_REQUEST   3    /* WiFi扫描请求 */
+#define MSG_ID_WIFI_SCAN_RESPONSE  4    /* WiFi扫描响应 */
+#define MSG_ID_WIFI_CONNECT_REQUEST  5  /* WiFi连接请求 */
+#define MSG_ID_WIFI_CONNECT_RESPONSE 6  /* WiFi连接响应 */
 
 /**
  * @brief 解析JSON消息并构建响应

@@ -101,5 +101,8 @@ void app_main(void)
     // 初始化蓝牙并输出配置
     bluetooth_init();
 
-    wifi_start();
+    // 测试阶段，清空 Wi-Fi 配置
+    wifi_restore();
+
+    wifi_init();
 }
