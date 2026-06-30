@@ -1,15 +1,5 @@
 import { stringToArrayBuffer, arrayBufferToString } from './utf8';
 
-// 消息ID常量定义
-export const MSG_ID_ECHO_REQUEST = 1; // echo请求
-export const MSG_ID_ECHO_RESPONSE = 2; // echo响应
-export const MSG_ID_WIFI_SCAN_REQUEST = 3; // WiFi扫描请求
-export const MSG_ID_WIFI_SCAN_RESPONSE = 4; // WiFi扫描响应
-export const MSG_ID_WIFI_CONNECT_REQUEST = 5; // WiFi连接请求
-export const MSG_ID_WIFI_CONNECT_RESPONSE = 6; // WiFi连接响应
-export const MSG_ID_WIFI_STATUS_REQUEST = 7; // WiFi状态查询请求
-export const MSG_ID_WIFI_STATUS_RESPONSE = 8; // WiFi状态查询响应
-
 // 存储键常量定义
 export const CONNECTED_DEVICE_KEY = 'bluetooth_connected_device';
 
@@ -29,28 +19,6 @@ export interface ScanResult {
 		errCode: number;
 		errMsg: string;
 	};
-}
-
-// JSON消息协议定义
-export interface RequestMessage {
-	seq: number; // 序号，值为当前时间戳
-	id: number; // 消息ID，区分不同的消息类型
-	msg: string | any[]; // 消息体，字符串或字节数组
-}
-
-export interface ResponseMessage {
-	ack: number; // 对应发送方的seq
-	id: number; // 响应消息ID（请求ID+1）
-	err?: string; // 错误信息（可选）
-	msg?: string | any[]; // 响应消息体（可选）
-	total?: number; // WiFi扫描总数（可选）
-	has_more?: boolean; // 是否有更多数据（可选）
-	// WiFi状态相关字段
-	status?: string; // 连接状态 (disconnected/connected/connected_got_ip)
-	ssid?: string; // WiFi名称
-	ip?: string; // IP地址
-	rssi?: number; // 信号强度
-	failed_reason?: string; // 失败原因
 }
 
 const openBluetoothAdapter = (): Promise<void> => {
@@ -398,31 +366,6 @@ export const getBLECharacteristics = (
 // 将短UUID转换为完整UUID格式
 const formatUuid = (shortUuid: string): string => {
 	return `0000${shortUuid}-0000-1000-8000-00805f9b34fb`;
-};
-
-// 生成请求消息
-export const createRequestMessage = (
-	id: number,
-	msg: string | any[],
-): string => {
-	const request: RequestMessage = {
-		seq: Date.now(),
-		id,
-		msg,
-	};
-	return JSON.stringify(request);
-};
-
-// 解析响应消息
-export const parseResponseMessage = (data: string): ResponseMessage | null => {
-	try {
-		const parsed = JSON.parse(data) as ResponseMessage;
-		console.log('[蓝牙工具] 解析响应消息:', parsed);
-		return parsed;
-	} catch {
-		console.error('[蓝牙工具] 解析响应消息失败:', data);
-		return null;
-	}
 };
 
 // 检查UUID是否匹配

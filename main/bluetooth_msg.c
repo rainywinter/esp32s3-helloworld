@@ -122,6 +122,9 @@ void bluetooth_handle_wifi_scan(cJSON *response, cJSON *msg_item)
     // 调用分页扫描函数，获取结构体结果
     wifi_scan_result_t *scan_result = wifi_scan_networks_paged(page_size, page);
     if (scan_result != NULL) {
+        // 构建包含所有返回数据的msg对象
+        cJSON *msg_obj = cJSON_CreateObject();
+        
         // 在蓝牙消息处理处构建JSON响应
         cJSON *wifi_array = cJSON_CreateArray();
         
@@ -134,9 +137,12 @@ void bluetooth_handle_wifi_scan(cJSON *response, cJSON *msg_item)
             ESP_LOGI(TAG, "WiFi网络: %s, RSSI: %d dBm", scan_result->networks[i].ssid, scan_result->networks[i].rssi);
         }
         
-        cJSON_AddItemToObject(response, "msg", wifi_array);
-        cJSON_AddNumberToObject(response, "total", scan_result->total_count);
-        cJSON_AddBoolToObject(response, "has_more", scan_result->has_more);
+        cJSON_AddItemToObject(msg_obj, "networks", wifi_array);
+        cJSON_AddNumberToObject(msg_obj, "total", scan_result->total_count);
+        cJSON_AddBoolToObject(msg_obj, "has_more", scan_result->has_more);
+        
+        // 将msg对象添加到响应中
+        cJSON_AddItemToObject(response, "msg", msg_obj);
         
         ESP_LOGI(TAG, "WiFi扫描完成，当前页返回 %d 个网络，总数 %d，是否有更多: %s", 
                  scan_result->count, scan_result->total_count, 
@@ -222,39 +228,46 @@ void bluetooth_handle_wifi_status(cJSON *response, cJSON *msg_item)
     
     // 查询当前WiFi连接状态
     wifi_connection_info_t info = wifi_get_connection_status();
+    
+    // 构建包含所有返回数据的msg对象
+    cJSON *msg_obj = cJSON_CreateObject();
+    
     // 添加状态信息
     switch (info.status) {
         case WIFI_STATUS_DISCONNECTED:
-            cJSON_AddStringToObject(response, "status", "disconnected");
+            cJSON_AddStringToObject(msg_obj, "status", "disconnected");
             break;
         case WIFI_STATUS_CONNECTED:
-            cJSON_AddStringToObject(response, "status", "connected");
+            cJSON_AddStringToObject(msg_obj, "status", "connected");
             break;
         case WIFI_STATUS_CONNECTED_GOT_IP:
-            cJSON_AddStringToObject(response, "status", "connected_got_ip");
+            cJSON_AddStringToObject(msg_obj, "status", "connected_got_ip");
             break;
         default:
-            cJSON_AddStringToObject(response, "status", "unknown");
+            cJSON_AddStringToObject(msg_obj, "status", "unknown");
             break;
     }
     
     // 添加SSID信息
     if (info.network.ssid[0] != '\0') {
-        cJSON_AddStringToObject(response, "ssid", info.network.ssid);
+        cJSON_AddStringToObject(msg_obj, "ssid", info.network.ssid);
     }
     
     // 添加IP地址信息
     if (info.network.ip[0] != '\0') {
-        cJSON_AddStringToObject(response, "ip", info.network.ip);
+        cJSON_AddStringToObject(msg_obj, "ip", info.network.ip);
     }
     
     // 添加信号强度
-    cJSON_AddNumberToObject(response, "rssi", info.network.rssi);
+    cJSON_AddNumberToObject(msg_obj, "rssi", info.network.rssi);
     
     // 添加失败原因（如果有）
     if (info.failed_reason[0] != '\0') {
-        cJSON_AddStringToObject(response, "failed_reason", info.failed_reason);
+        cJSON_AddStringToObject(msg_obj, "failed_reason", info.failed_reason);
     }
+    
+    // 将msg对象添加到响应中
+    cJSON_AddItemToObject(response, "msg", msg_obj);
     
     ESP_LOGI(TAG, "WiFi连接状态查询成功: status=%d", info.status);
 }

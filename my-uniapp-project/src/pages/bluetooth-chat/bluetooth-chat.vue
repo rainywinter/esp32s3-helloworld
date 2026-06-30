@@ -53,6 +53,7 @@ import {
 	sendCommand,
 	enableNotify,
 	discoverServicesAndCharacteristics,
+	CONNECTED_DEVICE_KEY,
 } from '@/utils/bluetooth';
 import {
 	createRequestMessage,
@@ -66,8 +67,9 @@ import {
 	MSG_ID_WIFI_CONNECT_RESPONSE,
 	MSG_ID_WIFI_STATUS_REQUEST,
 	MSG_ID_WIFI_STATUS_RESPONSE,
-	CONNECTED_DEVICE_KEY,
-} from '@/utils/bluetooth';
+	WifiScanResponse,
+	WifiStatusResponse,
+} from '@/utils/bluetooth_msg';
 
 const deviceId = ref('');
 const deviceName = ref('蓝牙设备');
@@ -166,10 +168,11 @@ wifiScanHandler.handleResponse = async (
 	response: ResponseMessage,
 ): Promise<string> => {
 	console.log('[蓝牙聊天] 处理WiFi扫描响应:', response);
-	if (response.msg && Array.isArray(response.msg)) {
-		const newWifiList = response.msg as WiFiItem[];
-		const total = response.total || newWifiList.length;
-		const hasMore = response.has_more || false;
+	if (response.msg && typeof response.msg === 'object') {
+		const msgData = response.msg as WifiScanResponse;
+		const newWifiList = msgData.networks || [];
+		const total = msgData.total || newWifiList.length;
+		const hasMore = msgData.has_more || false;
 
 		wifiTotal.value = total;
 
@@ -240,50 +243,53 @@ const wifiStatusHandler: MessageHandler = {} as MessageHandler;
 wifiStatusHandler.handleResponse = (response: ResponseMessage): string => {
 	console.log('[蓝牙聊天] 处理WiFi状态响应:', response);
 
+	// 从msg字段中获取状态信息
+	const msgData = (response.msg as WifiStatusResponse) || {};
+
 	// 更新连接状态信息（与设备端wifi_connection_info_t结构体对应）
-	if (response.status) {
-		wifiConnectState.currentStatus = response.status;
+	if (msgData.status) {
+		wifiConnectState.currentStatus = msgData.status;
 	}
-	if (response.ssid) {
-		wifiConnectState.ssid = response.ssid;
+	if (msgData.ssid) {
+		wifiConnectState.ssid = msgData.ssid;
 	}
-	if (response.ip) {
-		wifiConnectState.ip = response.ip;
+	if (msgData.ip) {
+		wifiConnectState.ip = msgData.ip;
 	}
-	if (response.rssi !== undefined) {
-		wifiConnectState.rssi = response.rssi;
+	if (msgData.rssi !== undefined) {
+		wifiConnectState.rssi = msgData.rssi;
 	}
-	if (response.failed_reason) {
-		wifiConnectState.failedReason = response.failed_reason;
+	if (msgData.failed_reason) {
+		wifiConnectState.failedReason = msgData.failed_reason;
 	}
 
 	// 如果正在连接中，处理连接结果
 	if (wifiConnectState.isConnecting) {
-		if (response.status === WIFI_STATUS.CONNECTED_GOT_IP) {
-			handleWifiConnectSuccess(response.ip || '未知');
-		} else if (response.status === WIFI_STATUS.CONNECTED) {
+		if (msgData.status === WIFI_STATUS.CONNECTED_GOT_IP) {
+			handleWifiConnectSuccess(msgData.ip || '未知');
+		} else if (msgData.status === WIFI_STATUS.CONNECTED) {
 			// 已关联但未获取IP，继续等待
 			wifiConnectState.statusText = '已关联，正在获取IP...';
 		} else if (
-			response.status === WIFI_STATUS.DISCONNECTED &&
-			response.failed_reason
+			msgData.status === WIFI_STATUS.DISCONNECTED &&
+			msgData.failed_reason
 		) {
-			handleWifiConnectFailed(response.failed_reason);
+			handleWifiConnectFailed(msgData.failed_reason);
 		}
 	}
 
 	// 根据状态返回显示文本
-	if (response.status === WIFI_STATUS.CONNECTED_GOT_IP) {
-		return `📶 WiFi已连接: ${response.ssid} (IP: ${response.ip}, 信号: ${response.rssi}dBm)`;
-	} else if (response.status === WIFI_STATUS.CONNECTED) {
-		return `📶 WiFi已关联: ${response.ssid} (信号: ${response.rssi}dBm)`;
-	} else if (response.status === WIFI_STATUS.DISCONNECTED) {
-		const reason = response.failed_reason
-			? ` (原因: ${response.failed_reason})`
+	if (msgData.status === WIFI_STATUS.CONNECTED_GOT_IP) {
+		return `📶 WiFi已连接: ${msgData.ssid} (IP: ${msgData.ip}, 信号: ${msgData.rssi}dBm)`;
+	} else if (msgData.status === WIFI_STATUS.CONNECTED) {
+		return `📶 WiFi已关联: ${msgData.ssid} (信号: ${msgData.rssi}dBm)`;
+	} else if (msgData.status === WIFI_STATUS.DISCONNECTED) {
+		const reason = msgData.failed_reason
+			? ` (原因: ${msgData.failed_reason})`
 			: '';
 		return `📶 WiFi已断开${reason}`;
 	}
-	return `📶 WiFi状态: ${response.status}`;
+	return `📶 WiFi状态: ${msgData.status}`;
 };
 
 const messageHandlers: Record<number, MessageHandler> = {

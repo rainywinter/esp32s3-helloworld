@@ -11,7 +11,7 @@
 					<text>正在扫描WiFi网络...</text>
 				</view>
 				<view
-					v-for="(wifi, index) in wifiList"
+					v-for="(wifi, index) in sortedWifiList"
 					:key="index"
 					class="wifi-item"
 					:class="{
@@ -81,6 +81,18 @@ const selectedSSID = ref('');
 // 使用 computed 确保响应式
 const currentConnectedSSID = computed(() => props.connectedSSID || '');
 const currentConnectedIP = computed(() => props.connectedIP || '');
+
+// 排序后的WiFi列表：已连接的Wi-Fi置顶
+const sortedWifiList = computed(() => {
+	const connectedSSID = currentConnectedSSID.value;
+	return [...props.wifiList].sort((a, b) => {
+		const aConnected = a.ssid === connectedSSID;
+		const bConnected = b.ssid === connectedSSID;
+		if (aConnected && !bConnected) return -1;
+		if (!aConnected && bConnected) return 1;
+		return 0;
+	});
+});
 
 // 判断指定SSID是否已连接
 const isConnectedTo = (ssid: string): boolean => {

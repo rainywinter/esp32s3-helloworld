@@ -49,7 +49,7 @@ import BTCommonResponsePanel from './BTCommonResponsePanel.vue';
 import {
 	MSG_ID_ECHO_REQUEST,
 	MSG_ID_WIFI_SCAN_REQUEST,
-} from '@/utils/bluetooth';
+} from '@/utils/bluetooth_msg';
 
 interface ResponseItem {
 	time: string;
