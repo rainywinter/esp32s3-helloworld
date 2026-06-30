@@ -13,11 +13,145 @@ static TaskHandle_t disconnect_wait_task = NULL;  // 等待断开事件的任务
 static wifi_connection_info_t wifi_connection_info;  // 当前连接信息
 static bool reconnect_enabled = false;  // 是否启用自动重连（蓝牙配网场景）
 
+// 自动重连相关变量（退避算法）
+static TaskHandle_t reconnect_task = NULL;         // 重连任务句柄
+static uint32_t reconnect_count = 0;              // 重连尝试次数
+static const uint32_t RECONNECT_BASE_DELAY_MS = 100;   // 基础重连延迟100毫秒
+static const uint32_t RECONNECT_MAX_DELAY_MS = 30000;   // 最大重连延迟30秒
+
 
 // 缓存相关变量
 static wifi_scan_result_t *wifi_scan_cache = NULL;
 static uint32_t wifi_scan_timestamp = 0;
 #define CACHE_EXPIRE_MS 30000  // 缓存有效期30秒
+
+/**
+ * @brief 计算退避延迟时间（指数退避算法）
+ * @return 延迟时间（毫秒）
+ */
+static uint32_t wifi_calculate_backoff_delay(void) {
+    // 使用指数退避算法：delay = base_delay * 2^reconnect_count
+    // 但不超过最大延迟
+    uint32_t delay = RECONNECT_BASE_DELAY_MS;
+    for (uint32_t i = 0; i < reconnect_count && delay < RECONNECT_MAX_DELAY_MS; i++) {
+        delay *= 2;
+    }
+    // 确保不超过最大延迟
+    if (delay > RECONNECT_MAX_DELAY_MS) {
+        delay = RECONNECT_MAX_DELAY_MS;
+    }
+    return delay;
+}
+
+/**
+ * @brief 自动重连任务（使用退避算法）
+ * @param pvParameters 用户参数
+ */
+static void wifi_reconnect_task(void *pvParameters) {
+    ESP_LOGI(TAG, "自动重连任务启动");
+    
+    while (reconnect_enabled) {
+        // 计算退避延迟
+        uint32_t delay_ms = wifi_calculate_backoff_delay();
+        ESP_LOGI(TAG, "第 %d 次重连尝试，等待 %d ms...", reconnect_count + 1, delay_ms);
+        
+        // 等待延迟（期间检查是否需要退出）
+        uint32_t wait_ticks = pdMS_TO_TICKS(delay_ms);
+        
+        for (uint32_t i = 0; i < wait_ticks && reconnect_enabled; i++) {
+            vTaskDelay(1);
+        }
+        
+        if (!reconnect_enabled) {
+            ESP_LOGI(TAG, "自动重连已禁用，退出重连任务");
+            break;
+        }
+        
+        // 尝试重连
+        ESP_LOGI(TAG, "尝试重连WiFi...");
+        esp_err_t ret = esp_wifi_connect();
+        if (ret != ESP_OK) {
+            ESP_LOGE(TAG, "重连失败: %s，继续等待", esp_err_to_name(ret));
+        } else {
+            // 重连请求已发送，等待连接结果
+            ESP_LOGI(TAG, "重连请求已发送");
+        }
+        
+        // 每次循环后增加计数（用于退避算法）
+        reconnect_count++;
+        
+        // 检查是否需要退出
+        if (!reconnect_enabled) {
+            ESP_LOGI(TAG, "自动重连已禁用，退出重连任务");
+            break;
+        }
+    }
+    
+    reconnect_task = NULL;
+    vTaskDelete(NULL);
+}
+
+/**
+ * @brief 启动自动重连任务
+ */
+static void wifi_start_reconnect(void) {
+    // 如果重连任务已经在运行，不需要重复启动
+    if (reconnect_task != NULL) {
+        ESP_LOGI(TAG, "自动重连任务已在运行中，无需重复启动");
+        return;
+    }
+    
+    // 确保重连标志已启用（可能在之前的断开操作中被禁用）
+    reconnect_enabled = true;
+    
+    // 重置重连计数
+    reconnect_count = 0;
+    
+    // 创建重连任务
+    BaseType_t ret = xTaskCreate(
+        wifi_reconnect_task,
+        "wifi_reconnect",
+        4096,
+        NULL,
+        tskIDLE_PRIORITY + 1,
+        &reconnect_task
+    );
+    
+    if (ret != pdPASS) {
+        ESP_LOGE(TAG, "创建重连任务失败");
+        reconnect_task = NULL;
+    } else {
+        ESP_LOGI(TAG, "自动重连任务已启动");
+    }
+}
+
+/**
+ * @brief 停止自动重连任务
+ */
+static void wifi_stop_reconnect(void) {
+    if (reconnect_task != NULL) {
+        // 禁用重连标志，让任务自行退出
+        reconnect_enabled = false;
+        
+        // 等待任务退出
+        vTaskDelay(pdMS_TO_TICKS(100));
+        
+        // 如果任务还没退出，强制删除
+        if (reconnect_task != NULL) {
+            vTaskDelete(reconnect_task);
+            reconnect_task = NULL;
+        }
+        
+        ESP_LOGI(TAG, "自动重连任务已停止");
+    }
+}
+
+/**
+ * @brief 重置重连计数（连接成功时调用）
+ */
+static void wifi_reset_reconnect_count(void) {
+    reconnect_count = 0;
+}
 
 /**
  * @brief 将WiFi断开原因码转换为可读字符串
@@ -84,6 +218,9 @@ static void event_handler(void *arg, esp_event_base_t eb, int32_t eid, void *ed)
 
             case WIFI_EVENT_STA_CONNECTED:
                 wifi_connection_info.status = WIFI_STATUS_CONNECTED;
+                // 连接成功，停止重连任务并重置计数
+                wifi_stop_reconnect();
+                wifi_reset_reconnect_count();
                 ESP_LOGI(TAG, "WiFi station 连接成功");
                 break;
 
@@ -101,8 +238,8 @@ static void event_handler(void *arg, esp_event_base_t eb, int32_t eid, void *ed)
 
                 // 蓝牙/WiFi共存场景：如果启用了重连且不是主动断开，则自动重连
                 if (reconnect_enabled && event->reason != 0) {  // reason=0 表示主动断开
-                    ESP_LOGI(TAG, "蓝牙配网场景，自动重连WiFi...");
-                    esp_wifi_connect();
+                    ESP_LOGI(TAG, "蓝牙配网场景，启动自动重连（退避算法）...");
+                    wifi_start_reconnect();
                 }
                 break;
             }
@@ -226,6 +363,9 @@ bool wifi_disconnect(bool wait_disconnect, uint32_t timeout_ms)
 
     // 禁用自动重连，防止断开后自动重连
     reconnect_enabled = false;
+    
+    // 停止重连任务（如果正在运行）
+    wifi_stop_reconnect();
     
     // 如果需要等待断开事件，先设置任务句柄
     if (wait_disconnect) {
