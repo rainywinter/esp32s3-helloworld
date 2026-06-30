@@ -15,6 +15,8 @@ extern "C" {
 #define MSG_ID_WIFI_SCAN_RESPONSE  4    /* WiFi扫描响应 */
 #define MSG_ID_WIFI_CONNECT_REQUEST  5  /* WiFi连接请求 */
 #define MSG_ID_WIFI_CONNECT_RESPONSE 6  /* WiFi连接响应 */
+#define MSG_ID_WIFI_STATUS_REQUEST   7  /* WiFi连接状态查询请求 */
+#define MSG_ID_WIFI_STATUS_RESPONSE  8  /* WiFi连接状态查询响应 */
 
 /**
  * @brief 解析JSON消息并构建响应

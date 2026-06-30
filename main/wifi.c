@@ -113,9 +113,10 @@ static void event_handler(void *arg, esp_event_base_t eb, int32_t eid, void *ed)
     } else if (eb == IP_EVENT) {
         switch (eid) {
             case IP_EVENT_STA_GOT_IP: {
-                wifi_connection_info.status = WIFI_STATUS_CONNECTED_GOT_IP;
                 ip_event_got_ip_t *event = (ip_event_got_ip_t *)ed;
-                ESP_LOGI(TAG, "WiFi 连接成功, IP地址：" IPSTR, IP2STR(&event->ip_info.ip));
+                wifi_connection_info.status = WIFI_STATUS_CONNECTED_GOT_IP;
+                snprintf(wifi_connection_info.network.ip, sizeof(wifi_connection_info.network.ip), IPSTR, IP2STR(&event->ip_info.ip));
+                ESP_LOGI(TAG, "WiFi 连接成功, IP地址: %s", wifi_connection_info.network.ip);
                 break;
             }
 
@@ -222,7 +223,7 @@ static bool wifi_wait_for_disconnect(uint32_t timeout_ms)
 bool wifi_disconnect(bool wait_disconnect, uint32_t timeout_ms)
 {
     ESP_LOGI(TAG, "断开WiFi连接...");
-    
+
     // 禁用自动重连，防止断开后自动重连
     reconnect_enabled = false;
     
@@ -519,4 +520,14 @@ esp_err_t wifi_connect_to_network(const char *ssid, const char *password)
 
     ESP_LOGI(TAG, "WiFi连接请求已发送，开始尝试连接");
     return ESP_OK;
+}
+
+/**
+ * @brief 获取当前WiFi连接状态
+ * @param info 输出参数，用于存储连接状态信息
+ * @return esp_err_t ESP_OK表示成功，其他表示失败
+ */
+wifi_connection_info_t wifi_get_connection_status(void)
+{
+    return wifi_connection_info;
 }

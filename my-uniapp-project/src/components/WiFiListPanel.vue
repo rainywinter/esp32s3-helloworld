@@ -14,7 +14,10 @@
 					v-for="(wifi, index) in wifiList"
 					:key="index"
 					class="wifi-item"
-					:class="{ selected: selectedSSID === wifi.ssid }"
+					:class="{
+						selected: selectedSSID === wifi.ssid,
+						connected: isConnectedTo(wifi.ssid),
+					}"
 					@click="handleSelect(wifi)"
 				>
 					<view class="wifi-icon">
@@ -22,7 +25,17 @@
 					</view>
 					<view class="wifi-info">
 						<text class="wifi-name">{{ formatSSID(wifi.ssid) }}</text>
-						<text class="wifi-rssi">信号: {{ wifi.rssi }}dBm</text>
+						<view class="wifi-status">
+							<text class="wifi-rssi">信号: {{ wifi.rssi }}dBm</text>
+							<text v-if="isConnectedTo(wifi.ssid)" class="connected-badge"
+								>✓ 已连接</text
+							>
+						</view>
+						<text
+							v-if="isConnectedTo(wifi.ssid) && getConnectedIP()"
+							class="ip-text"
+							>IP: {{ getConnectedIP() }}</text
+						>
 					</view>
 					<view class="wifi-select">
 						<text v-if="selectedSSID === wifi.ssid" class="check-icon">✓</text>
@@ -44,16 +57,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, computed } from 'vue';
 
 export interface WiFiItem {
 	ssid: string;
 	rssi: number;
 }
 
-defineProps<{
+const props = defineProps<{
 	wifiList: WiFiItem[];
 	total: number;
+	connectedSSID?: string;
+	connectedIP?: string;
 }>();
 
 const emit = defineEmits<{
@@ -62,6 +77,20 @@ const emit = defineEmits<{
 }>();
 
 const selectedSSID = ref('');
+
+// 使用 computed 确保响应式
+const currentConnectedSSID = computed(() => props.connectedSSID || '');
+const currentConnectedIP = computed(() => props.connectedIP || '');
+
+// 判断指定SSID是否已连接
+const isConnectedTo = (ssid: string): boolean => {
+	return currentConnectedSSID.value === ssid;
+};
+
+// 获取已连接的IP地址
+const getConnectedIP = (): string => {
+	return currentConnectedIP.value;
+};
 
 const getSignalIcon = (rssi: number): string => {
 	if (rssi >= -50) return '📶';
@@ -91,6 +120,7 @@ const handleSelect = (wifi: WiFiItem) => {
 const handleConnect = () => {
 	if (selectedSSID.value) {
 		emit('connect', selectedSSID.value);
+		selectedSSID.value = ''; // 点击后立即清空选中状态，隐藏操作栏
 	}
 };
 </script>
@@ -189,9 +219,36 @@ const handleConnect = () => {
 	margin-bottom: 5rpx;
 }
 
+.wifi-status {
+	display: flex;
+	align-items: center;
+	gap: 10rpx;
+}
+
 .wifi-rssi {
 	font-size: 24rpx;
 	color: #999;
+}
+
+.connected-badge {
+	font-size: 22rpx;
+	color: #4caf50;
+	font-weight: 500;
+	padding: 4rpx 12rpx;
+	background-color: #e8f5e9;
+	border-radius: 8rpx;
+}
+
+.ip-text {
+	font-size: 24rpx;
+	color: #4caf50;
+	margin-top: 5rpx;
+	display: block;
+}
+
+.wifi-item.connected {
+	background-color: #e8f5e9;
+	border: 1rpx solid #c8e6c9;
 }
 
 .wifi-select {

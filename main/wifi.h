@@ -83,4 +83,10 @@ bool wifi_disconnect(bool wait_disconnect, uint32_t timeout_ms);
  */
 const char* wifi_disconnect_reason_to_string(uint8_t reason);
 
+/**
+ * @brief 获取当前WiFi连接状态
+ * @param info 输出参数，用于存储连接状态信息
+ */
+wifi_connection_info_t wifi_get_connection_status(void);
+
 #endif

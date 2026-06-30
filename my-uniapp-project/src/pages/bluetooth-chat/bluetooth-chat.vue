@@ -22,6 +22,8 @@
 				v-if="showWiFiList"
 				:wifiList="wifiList"
 				:total="wifiTotal"
+				:connectedSSID="wifiConnectState.ssid"
+				:connectedIP="wifiConnectState.ip"
 				@select="handleWiFiSelect"
 				@connect="handleWiFiConnect"
 			/>
@@ -31,14 +33,18 @@
 		<WiFiPasswordModal
 			:visible="showPasswordModal"
 			:ssid="selectedWiFiSSID"
-			@close="showPasswordModal = false"
+			:connecting="wifiConnectState.isConnecting"
+			:connectResult="wifiConnectState.result"
+			:connectSuccess="wifiConnectState.success"
+			:connectStatusText="wifiConnectState.statusText"
+			@close="handlePasswordModalClose"
 			@confirm="handleWiFiPasswordConfirm"
 		/>
 	</view>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, onMounted, onUnmounted } from 'vue';
 import BLTCommandPanel from '@/components/BLTCommandPanel.vue';
 import WiFiListPanel, { WiFiItem } from '@/components/WiFiListPanel.vue';
 import WiFiPasswordModal from '@/components/WiFiPasswordModal.vue';
@@ -47,6 +53,8 @@ import {
 	sendCommand,
 	enableNotify,
 	discoverServicesAndCharacteristics,
+} from '@/utils/bluetooth';
+import {
 	createRequestMessage,
 	parseResponseMessage,
 	ResponseMessage,
@@ -56,6 +64,8 @@ import {
 	MSG_ID_WIFI_SCAN_REQUEST,
 	MSG_ID_WIFI_CONNECT_REQUEST,
 	MSG_ID_WIFI_CONNECT_RESPONSE,
+	MSG_ID_WIFI_STATUS_REQUEST,
+	MSG_ID_WIFI_STATUS_RESPONSE,
 	CONNECTED_DEVICE_KEY,
 } from '@/utils/bluetooth';
 
@@ -70,6 +80,51 @@ const currentWifiPage = ref(0);
 const wifiPageSize = 5;
 const showPasswordModal = ref(false);
 const selectedWiFiSSID = ref('');
+
+// WiFi连接状态枚举（与设备端wifi.h定义一致）
+const WIFI_STATUS = {
+	DISCONNECTED: 'disconnected', // 未连接
+	CONNECTED: 'connected', // 已连接（关联成功）
+	CONNECTED_GOT_IP: 'connected_got_ip', // 已获取IP
+};
+
+// WiFi连接状态结构体
+interface WifiConnectState {
+	isConnecting: boolean;
+	result: string;
+	success: boolean;
+	statusText: string;
+	currentStatus: string; // 当前状态（DISCONNECTED/CONNECTED/CONNECTED_GOT_IP）
+	ssid: string; // 当前连接的SSID
+	ip: string; // 获取到的IP地址
+	rssi: number; // 信号强度
+	failedReason: string; // 失败原因
+}
+
+// WiFi轮询状态结构体
+interface WifiPollState {
+	timer: number | null;
+	count: number;
+}
+
+// WiFi连接状态
+const wifiConnectState = reactive<WifiConnectState>({
+	isConnecting: false,
+	result: '',
+	success: false,
+	statusText: '正在连接...',
+	currentStatus: WIFI_STATUS.DISCONNECTED,
+	ssid: '',
+	ip: '',
+	rssi: 0,
+	failedReason: '',
+});
+
+// WiFi轮询状态
+const wifiPollState = reactive<WifiPollState>({
+	timer: null,
+	count: 0,
+});
 
 interface MessageHandler {
 	prepareRequest?: (command: string) => string | any[];
@@ -181,10 +236,61 @@ wifiConnectHandler.handleResponse = (response: ResponseMessage): string => {
 	return `📶 WiFi连接完成`;
 };
 
+const wifiStatusHandler: MessageHandler = {} as MessageHandler;
+wifiStatusHandler.handleResponse = (response: ResponseMessage): string => {
+	console.log('[蓝牙聊天] 处理WiFi状态响应:', response);
+
+	// 更新连接状态信息（与设备端wifi_connection_info_t结构体对应）
+	if (response.status) {
+		wifiConnectState.currentStatus = response.status;
+	}
+	if (response.ssid) {
+		wifiConnectState.ssid = response.ssid;
+	}
+	if (response.ip) {
+		wifiConnectState.ip = response.ip;
+	}
+	if (response.rssi !== undefined) {
+		wifiConnectState.rssi = response.rssi;
+	}
+	if (response.failed_reason) {
+		wifiConnectState.failedReason = response.failed_reason;
+	}
+
+	// 如果正在连接中，处理连接结果
+	if (wifiConnectState.isConnecting) {
+		if (response.status === WIFI_STATUS.CONNECTED_GOT_IP) {
+			handleWifiConnectSuccess(response.ip || '未知');
+		} else if (response.status === WIFI_STATUS.CONNECTED) {
+			// 已关联但未获取IP，继续等待
+			wifiConnectState.statusText = '已关联，正在获取IP...';
+		} else if (
+			response.status === WIFI_STATUS.DISCONNECTED &&
+			response.failed_reason
+		) {
+			handleWifiConnectFailed(response.failed_reason);
+		}
+	}
+
+	// 根据状态返回显示文本
+	if (response.status === WIFI_STATUS.CONNECTED_GOT_IP) {
+		return `📶 WiFi已连接: ${response.ssid} (IP: ${response.ip}, 信号: ${response.rssi}dBm)`;
+	} else if (response.status === WIFI_STATUS.CONNECTED) {
+		return `📶 WiFi已关联: ${response.ssid} (信号: ${response.rssi}dBm)`;
+	} else if (response.status === WIFI_STATUS.DISCONNECTED) {
+		const reason = response.failed_reason
+			? ` (原因: ${response.failed_reason})`
+			: '';
+		return `📶 WiFi已断开${reason}`;
+	}
+	return `📶 WiFi状态: ${response.status}`;
+};
+
 const messageHandlers: Record<number, MessageHandler> = {
 	[MSG_ID_ECHO_REQUEST]: echoHandler,
 	[MSG_ID_WIFI_SCAN_REQUEST]: wifiScanHandler,
 	[MSG_ID_WIFI_CONNECT_REQUEST]: wifiConnectHandler,
+	[MSG_ID_WIFI_STATUS_REQUEST]: wifiStatusHandler,
 };
 
 const handleUnknownResponse = (response: ResponseMessage): string => {
@@ -239,7 +345,6 @@ const handleWiFiConnect = (ssid: string) => {
 
 const handleWiFiPasswordConfirm = async (password: string) => {
 	console.log('[蓝牙聊天] WiFi密码确认:', password);
-	showPasswordModal.value = false;
 
 	const connectData = {
 		ssid: selectedWiFiSSID.value,
@@ -257,11 +362,85 @@ const handleWiFiPasswordConfirm = async (password: string) => {
 		console.error('[蓝牙聊天] WiFi连接请求发送失败:', result.error);
 		uni.showToast({ title: '连接请求发送失败', icon: 'none' });
 	} else {
-		uni.showToast({
-			title: `正在连接 ${selectedWiFiSSID.value}`,
-			icon: 'none',
-		});
+		// 连接请求发送成功，开始轮询
+		startWifiPolling();
 	}
+};
+
+// 开始轮询WiFi连接状态
+const startWifiPolling = () => {
+	stopWifiPolling();
+
+	wifiConnectState.isConnecting = true;
+	wifiConnectState.result = '';
+	wifiConnectState.success = false;
+	wifiPollState.count = 0;
+
+	wifiPollState.timer = setInterval(() => {
+		wifiPollState.count++;
+		console.log(`[蓝牙聊天] WiFi轮询第 ${wifiPollState.count} 次`);
+
+		// 更新状态提示
+		if (wifiPollState.count <= 3) {
+			wifiConnectState.statusText = '正在连接...';
+		} else if (wifiPollState.count <= 6) {
+			wifiConnectState.statusText = '正在获取IP地址...';
+		} else {
+			wifiConnectState.statusText = '连接中...';
+		}
+
+		// 发送查询WiFi状态请求
+		const statusMessage = createRequestMessage(
+			MSG_ID_WIFI_STATUS_REQUEST,
+			'查询WiFi状态',
+		);
+		sendCommand(deviceId.value, statusMessage);
+
+		// 超过20次轮询（约20秒）未成功则超时
+		if (wifiPollState.count >= 20) {
+			handleWifiConnectFailed('连接超时');
+		}
+	}, 1000) as unknown as number;
+};
+
+// 停止轮询
+const stopWifiPolling = () => {
+	if (wifiPollState.timer) {
+		clearInterval(wifiPollState.timer);
+		wifiPollState.timer = null;
+	}
+};
+
+// 处理WiFi连接成功
+const handleWifiConnectSuccess = (ip: string) => {
+	stopWifiPolling();
+	wifiConnectState.isConnecting = false;
+	wifiConnectState.success = true;
+	wifiConnectState.result = `连接成功！IP: ${ip}`;
+	wifiConnectState.ssid = selectedWiFiSSID.value;
+	wifiConnectState.ip = ip;
+	console.log('[蓝牙聊天] WiFi连接成功:', ip);
+};
+
+// 处理WiFi连接失败
+const handleWifiConnectFailed = (reason: string) => {
+	stopWifiPolling();
+	wifiConnectState.isConnecting = false;
+	wifiConnectState.success = false;
+	wifiConnectState.result = `连接失败: ${reason}`;
+	wifiConnectState.ssid = '';
+	wifiConnectState.ip = '';
+	console.log('[蓝牙聊天] WiFi连接失败:', reason);
+};
+
+// 处理密码弹窗关闭
+const handlePasswordModalClose = () => {
+	stopWifiPolling();
+	wifiConnectState.isConnecting = false;
+	wifiConnectState.result = '';
+	wifiConnectState.success = false;
+	wifiConnectState.statusText = '正在连接...';
+	showPasswordModal.value = false;
 };
 
 const handleBack = () => {

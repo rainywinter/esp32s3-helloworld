@@ -7,6 +7,8 @@ export const MSG_ID_WIFI_SCAN_REQUEST = 3; // WiFi扫描请求
 export const MSG_ID_WIFI_SCAN_RESPONSE = 4; // WiFi扫描响应
 export const MSG_ID_WIFI_CONNECT_REQUEST = 5; // WiFi连接请求
 export const MSG_ID_WIFI_CONNECT_RESPONSE = 6; // WiFi连接响应
+export const MSG_ID_WIFI_STATUS_REQUEST = 7; // WiFi状态查询请求
+export const MSG_ID_WIFI_STATUS_RESPONSE = 8; // WiFi状态查询响应
 
 // 存储键常量定义
 export const CONNECTED_DEVICE_KEY = 'bluetooth_connected_device';
@@ -43,6 +45,12 @@ export interface ResponseMessage {
 	msg?: string | any[]; // 响应消息体（可选）
 	total?: number; // WiFi扫描总数（可选）
 	has_more?: boolean; // 是否有更多数据（可选）
+	// WiFi状态相关字段
+	status?: string; // 连接状态 (disconnected/connected/connected_got_ip)
+	ssid?: string; // WiFi名称
+	ip?: string; // IP地址
+	rssi?: number; // 信号强度
+	failed_reason?: string; // 失败原因
 }
 
 const openBluetoothAdapter = (): Promise<void> => {

@@ -213,6 +213,52 @@ void bluetooth_handle_wifi_connect(cJSON *response, cJSON *msg_item)
     cJSON_Delete(params);
 }
 
+/**
+ * @brief 处理消息ID=MSG_ID_WIFI_STATUS_REQUEST：查询WiFi连接状态
+ */
+void bluetooth_handle_wifi_status(cJSON *response, cJSON *msg_item)
+{
+    ESP_LOGI(TAG, "处理WiFi连接状态查询请求");
+    
+    // 查询当前WiFi连接状态
+    wifi_connection_info_t info = wifi_get_connection_status();
+    // 添加状态信息
+    switch (info.status) {
+        case WIFI_STATUS_DISCONNECTED:
+            cJSON_AddStringToObject(response, "status", "disconnected");
+            break;
+        case WIFI_STATUS_CONNECTED:
+            cJSON_AddStringToObject(response, "status", "connected");
+            break;
+        case WIFI_STATUS_CONNECTED_GOT_IP:
+            cJSON_AddStringToObject(response, "status", "connected_got_ip");
+            break;
+        default:
+            cJSON_AddStringToObject(response, "status", "unknown");
+            break;
+    }
+    
+    // 添加SSID信息
+    if (info.network.ssid[0] != '\0') {
+        cJSON_AddStringToObject(response, "ssid", info.network.ssid);
+    }
+    
+    // 添加IP地址信息
+    if (info.network.ip[0] != '\0') {
+        cJSON_AddStringToObject(response, "ip", info.network.ip);
+    }
+    
+    // 添加信号强度
+    cJSON_AddNumberToObject(response, "rssi", info.network.rssi);
+    
+    // 添加失败原因（如果有）
+    if (info.failed_reason[0] != '\0') {
+        cJSON_AddStringToObject(response, "failed_reason", info.failed_reason);
+    }
+    
+    ESP_LOGI(TAG, "WiFi连接状态查询成功: status=%d", info.status);
+}
+
 // 根据消息ID处理不同类型的消息
 void bluetooth_process_message_id(cJSON *response, int msg_id, cJSON *msg_item)
 {
@@ -227,6 +273,9 @@ void bluetooth_process_message_id(cJSON *response, int msg_id, cJSON *msg_item)
             break;
         case MSG_ID_WIFI_CONNECT_REQUEST: // 连接WiFi网络
             bluetooth_handle_wifi_connect(response, msg_item);
+            break;
+        case MSG_ID_WIFI_STATUS_REQUEST: // 查询WiFi连接状态
+            bluetooth_handle_wifi_status(response, msg_item);
             break;
         default:
             cJSON_AddStringToObject(response, "err", "未知消息类型");

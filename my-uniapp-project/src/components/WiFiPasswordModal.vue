@@ -8,7 +8,24 @@
 				<view class="ssid-info">
 					<text>网络名称: {{ ssid }}</text>
 				</view>
-				<view class="input-group">
+
+				<!-- 连接状态显示 -->
+				<view v-if="connecting" class="connecting-status">
+					<view class="loading-spinner"></view>
+					<text class="status-text">{{ connectStatusText }}</text>
+				</view>
+
+				<!-- 连接结果显示 -->
+				<view
+					v-if="connectResult"
+					class="connect-result"
+					:class="connectSuccess ? 'success' : 'error'"
+				>
+					<text class="result-icon">{{ connectSuccess ? '✓' : '✗' }}</text>
+					<text class="result-text">{{ connectResult }}</text>
+				</view>
+
+				<view v-if="!connecting && !connectResult" class="input-group">
 					<text class="input-label">WiFi密码</text>
 					<input
 						class="password-input"
@@ -27,8 +44,15 @@
 				</view>
 			</view>
 			<view class="modal-footer">
-				<button class="cancel-btn" @click="handleCancel">取消</button>
 				<button
+					v-if="!connecting || connectResult"
+					class="cancel-btn"
+					@click="handleCancel"
+				>
+					{{ connectResult ? '关闭' : '取消' }}
+				</button>
+				<button
+					v-if="!connecting && !connectResult"
 					class="confirm-btn"
 					:class="{ disabled: !canConfirm }"
 					:disabled="!canConfirm"
@@ -47,6 +71,10 @@ import { ref, computed } from 'vue';
 const props = defineProps<{
 	visible: boolean;
 	ssid: string;
+	connecting?: boolean;
+	connectResult?: string;
+	connectSuccess?: boolean;
+	connectStatusText?: string;
 }>();
 
 const emit = defineEmits<{
@@ -65,7 +93,9 @@ const handleInput = () => {
 };
 
 const handleOverlayClick = () => {
-	emit('close');
+	if (!props.connecting) {
+		emit('close');
+	}
 };
 
 const handleCancel = () => {
@@ -115,12 +145,81 @@ const handleConfirm = () => {
 
 .modal-body {
 	padding: 30rpx;
+	min-height: 200rpx;
 }
 
 .ssid-info {
 	font-size: 28rpx;
 	color: #666;
 	margin-bottom: 30rpx;
+}
+
+/* 连接状态显示 */
+.connecting-status {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 40rpx 0;
+}
+
+.loading-spinner {
+	width: 60rpx;
+	height: 60rpx;
+	border: 4rpx solid #f0f0f0;
+	border-top-color: #007aff;
+	border-radius: 50%;
+	animation: spin 1s linear infinite;
+	margin-bottom: 20rpx;
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.status-text {
+	font-size: 28rpx;
+	color: #666;
+}
+
+/* 连接结果显示 */
+.connect-result {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 40rpx 0;
+
+	&.success {
+		.result-icon {
+			color: #4cd964;
+		}
+		.result-text {
+			color: #4cd964;
+		}
+	}
+
+	&.error {
+		.result-icon {
+			color: #ff5252;
+		}
+		.result-text {
+			color: #ff5252;
+		}
+	}
+}
+
+.result-icon {
+	font-size: 80rpx;
+	font-weight: bold;
+	margin-bottom: 15rpx;
+}
+
+.result-text {
+	font-size: 28rpx;
+	text-align: center;
 }
 
 .input-group {
