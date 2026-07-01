@@ -89,4 +89,7 @@ const char* wifi_disconnect_reason_to_string(uint8_t reason);
  */
 wifi_connection_info_t wifi_get_connection_status(void);
 
+
+void wifi_connected(void);
+void wifi_disconnected(void);
 #endif

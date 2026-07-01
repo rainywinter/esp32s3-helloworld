@@ -1,4 +1,5 @@
 #include "wifi.h"
+#include "network.h"
 
 #include "esp_event.h"
 #include "esp_log.h"
@@ -241,6 +242,8 @@ static void event_handler(void *arg, esp_event_base_t eb, int32_t eid, void *ed)
                     ESP_LOGI(TAG, "蓝牙配网场景，启动自动重连（退避算法）...");
                     wifi_start_reconnect();
                 }
+
+                wifi_disconnected();
                 break;
             }
 
@@ -254,6 +257,8 @@ static void event_handler(void *arg, esp_event_base_t eb, int32_t eid, void *ed)
                 wifi_connection_info.status = WIFI_STATUS_CONNECTED_GOT_IP;
                 snprintf(wifi_connection_info.network.ip, sizeof(wifi_connection_info.network.ip), IPSTR, IP2STR(&event->ip_info.ip));
                 ESP_LOGI(TAG, "WiFi 连接成功, IP地址: %s", wifi_connection_info.network.ip);
+
+                wifi_connected();
                 break;
             }
 
@@ -304,6 +309,11 @@ void wifi_init(void)
     }
     // 等待WiFi启动完成
     vTaskDelay(pdMS_TO_TICKS(100));
+
+    // 连接WiFi
+    ESP_LOGI(TAG, "启东后尝试连接WiFi...");
+    reconnect_enabled = true;
+    esp_wifi_connect();
 }
 
 void wifi_restore(void)
@@ -670,4 +680,12 @@ esp_err_t wifi_connect_to_network(const char *ssid, const char *password)
 wifi_connection_info_t wifi_get_connection_status(void)
 {
     return wifi_connection_info;
+}
+
+void wifi_connected(void) {
+    network_connected();
+}
+
+void wifi_disconnected(void) {
+    network_disconnected();
 }

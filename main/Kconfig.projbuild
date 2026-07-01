@@ -1,0 +1,60 @@
+menu "MQTT Configuration"
+    config MQTT_HOST
+        string "MQTT Broker Host"
+        default "mqtt.example.com"
+        help
+            MQTT broker host address.
+
+    config MQTT_PORT
+        int "MQTT Broker Port"
+        default 1883
+        range 1 65535
+        help
+            MQTT broker port number.
+
+    config MQTT_CLIENT_ID
+        string "MQTT Client ID"
+        default "esp32-device"
+        help
+            MQTT client identifier.
+
+    config MQTT_USERNAME
+        string "MQTT Username"
+        default ""
+        help
+            MQTT username for authentication (leave empty for no auth).
+
+    config MQTT_PASSWORD
+        string "MQTT Password"
+        default ""
+        help
+            MQTT password for authentication (leave empty for no auth).
+
+    config MQTT_KEEPALIVE
+        int "MQTT Keepalive (seconds)"
+        default 60
+        range 1 300
+        help
+            MQTT keepalive interval in seconds.
+
+    config MQTT_LWT_ENABLE
+        bool "Enable Last Will and Testament"
+        default y
+        help
+            Enable MQTT Last Will and Testament feature.
+
+    config MQTT_LWT_TOPIC
+        string "LWT Topic"
+        default "device/status"
+        depends on MQTT_LWT_ENABLE
+        help
+            Topic for Last Will message.
+
+    config MQTT_LWT_MESSAGE
+        string "LWT Message"
+        default "{\"status\": \"disconnected\"}"
+        depends on MQTT_LWT_ENABLE
+        help
+            Last Will message payload.
+
+endmenu
