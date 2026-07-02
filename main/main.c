@@ -12,18 +12,32 @@
 #include "bluetooth.h"
 #include "mqtt.h"
 #include "network.h"
+#include "sntp.h"
+#include "util.h"
+#include "voice_recognition.h"
 
+void init_mqtt(void);
+void report_status(void *pvParameters);
+
+const char *TAG = "MAIN";
 
 // MQTT消息回调函数
 static void mqtt_message_received(const char *topic, const char *payload, int topic_len, int payload_len) {
-    ESP_LOGI("MAIN", "收到MQTT消息 - 主题: %.*s, 消息长度: %d, 消息内容: %s", topic_len, topic, payload_len, payload);
+    ESP_LOGI(TAG, "收到MQTT消息 - 主题: %.*s, 消息长度: %d, 消息内容: %s", topic_len, topic, payload_len, payload);
+}
+
+static void on_voice_command(int command_id, const char *command_str) {
+    ESP_LOGI(TAG, "语音命令: %s (ID: %d)", command_str, command_id);
+    mqtt_publish("device/voice_cmd", command_str, strlen(command_str), 0, false);
 }
 
 void report_status(void *pvParameters)
 {
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(5000));
-        mqtt_publish("device/status", "{\"status\": \"connected\"}", 24, 0, false);
+        char current_time[20];
+        get_current_time(current_time, sizeof(current_time));
+        mqtt_publish("device/status", current_time, strlen(current_time), 0, false);
     }
 }
 
@@ -110,8 +124,25 @@ void app_main(void)
 
     while(true) {
         if (network_is_connected()) {
-            ESP_LOGI("MAIN", "网络已连接，尝试连接mqtt");
+            ESP_LOGI(TAG, "网络已连接");
+            // 初始化并同步时间
+            my_sntp_init();
+            
+            // 等待时间同步（最多等待30秒）
+            if (sntp_wait_sync(3000)) {
+                ESP_LOGI(TAG, "时间同步成功");
+            } else {
+                ESP_LOGE(TAG, "时间同步失败");
+            }
+
+            ESP_LOGI(TAG, "尝试连接MQTT服务器...");
             mqtt_connect();
+
+            // ESP_LOGI(TAG, "启动语音识别...");
+            // voice_recognition_init();
+            // voice_recognition_set_callback(on_voice_command);
+            // voice_recognition_start();
+
             break;
         }
         vTaskDelay(pdMS_TO_TICKS(1000));
