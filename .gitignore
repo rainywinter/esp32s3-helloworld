@@ -3,3 +3,4 @@ build/
 managed_components/
 my-uniapp-project/dist/
 my-uniapp-project/node_modules/
+sdkconfig

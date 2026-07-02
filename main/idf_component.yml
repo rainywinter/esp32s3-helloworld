@@ -3,5 +3,5 @@ dependencies:
   espressif/cjson: '*'
   espressif/esp-sr: ^2.0.0
   idf:
-    version: '>=5.0'
+    version: '>=6.0'
   espressif/mqtt: '*'

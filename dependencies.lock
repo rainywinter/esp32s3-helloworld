@@ -81,6 +81,6 @@ direct_dependencies:
 - espressif/led_strip
 - espressif/mqtt
 - idf
-manifest_hash: 08cf48aa0b1c36a2f3bf8e10810f7cf9b21c295741a8944de5afe6776e3f9b30
-target: esp32s3
+manifest_hash: aa363627270f97fe250f3694e2559c4e9c998c4eeb3cd28d146abd7710b2b3dd
+target: esp32
 version: 3.0.0
